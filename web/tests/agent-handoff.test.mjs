@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Elastic-2.0
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
-import {handoffHash, initialHandoff, parseAgentHandoff, publishedAgentURL, rememberLoginHandoff} from '../src/agentHandoff.ts'
+import {handoffHash, initialHandoff, parseHandoff, parseAgentHandoff, reviewURL, publishedAgentURL, rememberLoginHandoff} from '../src/agentHandoff.ts'
 
 const agent = {organization_id: 'org_a', id: 'agent_a', version: 3, published: true}
 const link = {organization: 'org_a', agent: 'agent_a', version: 3}
@@ -17,6 +17,16 @@ test('only published references can be shared; URLs carry no credentials or page
   assert.equal(parseAgentHandoff('#run-agent/org%2Fa/agent_a/3'), null)
 })
 
+test('review links select an immutable candidate in one organization and omit query credentials', () => {
+  const review = {organization:'org_a', task:'task_b', candidate:'candidate_c'}
+  const url = reviewURL(review,'https://u:pw@example.test/workspace/?token=sample#other')
+  assert.equal(url.href,'https://example.test/workspace/#review/org_a/task_b/candidate_c')
+  assert.deepEqual(parseHandoff(url.hash), review)
+  for (const id of ['','foo/bar','foo?token=x','foo%2Fbar','foo\n']) {
+    assert.equal(reviewURL({...review,candidate:id},url.href),null)
+  }
+})
+
 test('only a recent OIDC handoff resumes in the same tab; a direct fragment takes precedence', t => {
   const storage = new Map()
   const location = {hash: ''}
@@ -26,6 +36,9 @@ test('only a recent OIDC handoff resumes in the same tab; a direct fragment take
   t.mock.method(Date, 'now', () => 100_000)
   rememberLoginHandoff(link)
   assert.deepEqual(initialHandoff(), link)
+  const draft = {organization:'org_b', task:'task_a', candidate:'candidate_b'}
+  rememberLoginHandoff(draft)
+  assert.deepEqual(initialHandoff(),draft)
   location.hash = handoffHash({...link, version: 4})
   assert.equal(initialHandoff().version, 4)
   location.hash = ''

@@ -1,20 +1,18 @@
 # Compare two supplier offers with a colleague
 
-[0.14.0-dev.beta1-organization.15](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15). To try this with two colleagues, first install the [organization bundle](../../docs/ORGANIZATION-BUNDLE.md) and enroll their accounts.
+[0.14.0-dev.beta1-organization.18](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.18)
 
 A buyer wants to know which offer meets the written requirements and which details need clarification. These three cases contain fictional offers. Each text file contains one complete task, including the buyer’s requirements and both suppliers’ terms.
 
 ## Try it directly in Workspace
 
-After publishing the **Supplier offer comparison** agent, open its task form and choose **Compare two supplier offers**. The buyer’s requirements and both fictional offers appear in the editable task description. Read the text and select **Create task** when ready. The **Missing freight and exchange rate** row below is the answer key for this example. A colleague using Workspace on another computer can run it without downloading a file.
+Start the [local trial](../../docs/SUPPLIER-PILOT.md) or sign in to a [team installation](../../docs/ORGANIZATION-BUNDLE.md). In the trial, the **Supplier offer comparison** agent is already published. In a new organization, an owner can publish this preset from the **Compare two supplier offers** entry. Choose a model that supports structured responses. On a corporate installation with bundled Qwen, the owner can [allow up to 1,024 output tokens](../../docs/LOCAL-MODELS.md#change-the-response-limit-in-an-installed-team) before the first comparison. The local trial starts with this setting.
 
-## Run the delivery-window case
-
-1. **The buyer creates the agent.** Open **Agents → Create agent** and choose **Supplier offer comparison**. The preset selects a structured comparison with one row per supplier. Read the instructions, choose a text model that supports JSON Schema responses, and set the budget. Clear the format checkbox if your provider only supports plain text. Save the draft and publish it. A fixture executor cannot assess an offer.
-2. **The buyer shares the published version.** In **Agents**, select **Copy link for a colleague** on the published agent. Send that link to a colleague who can create tasks in the same RunVerge organization. Both people need access to the same Workspace address.
-3. **The colleague starts the comparison.** Open the link and sign in with your own account. In the task form, choose **Insert text from files** and select [01-delivery-window.txt](01-delivery-window.txt) from your copy of these examples. Its contents appear in the description. Check the requirements, source labels, budget and attempt limit, then select **Create task**. Keep the answer key below for the review.
-4. **The buyer checks the draft.** When the result is ready, the colleague opens **Send to a colleague for review**, finds the buyer and selects **Assign reviewer**. The buyer opens **Assigned to me**, opens **Original task and source material** in the decision dialog to check quotes and amounts against the submitted terms, and accepts the result or requests a specific correction.
-5. For the next case, the colleague can open the same agent link again and select a different file. Each task keeps its own input, draft, budget and decision.
+1. As the buyer, select **Compare two supplier offers** and open the task form. Insert the built-in example, or use **Insert text from files** with one of the files below. Edit the requirements, check the budget and submit.
+2. Open the draft, select **Send to a colleague for review**, choose a colleague and assign the reviewer. Copy the review link. It points to the version you shared and requires the colleague's own sign-in.
+3. As the reviewer, follow the link or open **Assigned to me**. Check the original terms and exact quotations. Use the worksheet to multiply quantity by unit price and add a known freight amount. Leave missing freight or a missing exchange rate blank.
+4. Accept this version or request a correction. The buyer can submit a corrected version for a fresh review. After acceptance, download the accepted document and the approval record.
+5. The same published agent can compare another pair. Each task has its own source material, budget, history and decision.
 
 ## Reviewer’s answer key
 

@@ -1,7 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {mayReviewTask,bindCandidate,freshExecutionMetadata,reviewPayload,retryPayload,retryBlockReason} from '../src/review.ts'
+import {mayReviewTask,bindCandidate,verifiedCandidateArtifact,freshExecutionMetadata,reviewPayload,retryPayload,retryBlockReason} from '../src/review.ts'
 import {decisionTab} from '../src/taskAttention.ts'
 
 const text='Непроверенный черновик\n  Точные пробелы сохраняются.\n'
@@ -26,6 +26,14 @@ test('review binds exact UTF-8 bytes and a frozen current task/candidate/artifac
  original.version++;assert.equal(snapshot.task.version,8)
  assert.deepEqual(reviewPayload(snapshot,'request_changes','Добавьте обоснование'),{expected_version:8,candidate_id:'candidate-1',artifact_id:'artifact-1',artifact_version:2,content_digest:digest,decision:'request_changes',reason:'Добавьте обоснование'})
  assert.equal(snapshot.artifact.content,text)
+})
+test('historical review links open the exact saved artifact after a newer run or candidate',async()=>{
+ const newer={...task,current_run_id:'run-2',candidate_id:'candidate-2'}
+ const otherVersion={...artifact,version:3,content:'Replacement'}
+ assert.equal(await verifiedCandidateArtifact(newer,candidate,[otherVersion,artifact]),artifact)
+ await assert.rejects(verifiedCandidateArtifact(newer,candidate,[otherVersion]))
+ await assert.rejects(verifiedCandidateArtifact(newer,{...candidate,organization_id:'other'},[artifact]))
+ await assert.rejects(bindCandidate(newer,[candidate],[artifact]))
 })
 test('wrong run tenant artifact version or changed text cannot become a reviewable result',async()=>{
  for(const change of [{run_id:'old-run'},{organization_id:'other-org'},{task_id:'other-task'},{artifact_version:1},{content_digest:digest+'\n'}])await assert.rejects(bindCandidate(task,[{...candidate,...change}],[artifact]))

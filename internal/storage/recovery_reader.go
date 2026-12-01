@@ -57,6 +57,24 @@ type RecoveryTaskPage struct {
 	NextAfterID string                `json:"next_after_id,omitempty"`
 }
 
+// RecoveryDecision records who decided this specific candidate at the archive cutoff.
+type RecoveryDecision struct {
+	ID          string    `json:"id"`
+	Decision    string    `json:"decision"`
+	PrincipalID string    `json:"principal_id"`
+	Method      string    `json:"method"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// Amounts and unresolved reservations use the same task subtree as the live cost report.
+type RecoveryTaskCosts struct {
+	ReservedMicroUSD        int64 `json:"reserved_microusd,string"`
+	SpentMicroUSD           int64 `json:"spent_microusd,string"`
+	UnknownMicroUSD         int64 `json:"unknown_microusd,string"`
+	UnknownReservationCount int64 `json:"unknown_reservation_count,string"`
+	LedgerEntryCount        int64 `json:"ledger_entry_count,string"`
+}
+
 type RecoveryResult struct {
 	Notice          RecoveryReadNotice `json:"notice"`
 	TaskID          string             `json:"task_id"`
@@ -66,6 +84,8 @@ type RecoveryResult struct {
 	ContentDigest   string             `json:"content_digest"`
 	MediaType       string             `json:"media_type"`
 	Content         string             `json:"content"`
+	DecisionAtCut   *RecoveryDecision  `json:"decision_at_cut,omitempty"`
+	TaskCostsAtCut  RecoveryTaskCosts  `json:"task_costs_at_cut"`
 }
 
 // ListTasks returns at most50 summaries with a240-character goal preview. Its
@@ -123,6 +143,37 @@ func (r *RecoveryReader) Result(ctx context.Context, token, org, candidateID str
 			return ErrRecoveryRead
 		}
 		result.Notice = notice
+		var decision RecoveryDecision
+		e = tx.QueryRow(ctx, `SELECT CASE WHEN octet_length(id)<=128 THEN id END,decision,
+ CASE WHEN octet_length(principal_id)<=128 THEN principal_id END,method,created_at FROM `+q("task_decisions")+`
+ WHERE organization_id=$1 AND candidate_id=$2 AND task_id=$3 AND artifact_id=$4 AND artifact_version=$5 AND content_digest=$6
+ AND `+q("recovery_is_historical")+`('task_decisions',jsonb_build_array(organization_id,id))`,
+			org, candidateID, result.TaskID, result.ArtifactID, result.ArtifactVersion, result.ContentDigest).
+			Scan(&decision.ID, &decision.Decision, &decision.PrincipalID, &decision.Method, &decision.CreatedAt)
+		switch {
+		case e == nil:
+			result.DecisionAtCut = &decision
+		case !errors.Is(e, pgx.ErrNoRows):
+			return ErrRecoveryRead
+		}
+		costs := &result.TaskCostsAtCut
+		e = tx.QueryRow(ctx, `WITH scoped AS (
+ SELECT id,status,amount_microusd FROM `+q("reservations")+`
+ WHERE organization_id=$1 AND $2=ANY(scope_task_ids)
+ AND `+q("recovery_is_historical")+`('reservations',jsonb_build_array(organization_id,id))
+)
+SELECT t.reserved_microusd,t.spent_microusd,
+ (SELECT COALESCE(sum(amount_microusd),0)::bigint FROM scoped WHERE status='unknown'),
+ (SELECT count(*) FROM scoped WHERE status='unknown'),
+ (SELECT count(*) FROM `+q("ledger_entries")+` e JOIN scoped r ON r.id=e.reservation_id
+  WHERE e.organization_id=$1 AND `+q("recovery_is_historical")+`('ledger_entries',jsonb_build_array(e.organization_id,e.id)))
+FROM `+q("tasks")+` t WHERE t.organization_id=$1 AND t.id=$2
+ AND `+q("recovery_is_historical")+`('tasks',jsonb_build_array(t.organization_id,t.id))`,
+			org, result.TaskID).Scan(&costs.ReservedMicroUSD, &costs.SpentMicroUSD, &costs.UnknownMicroUSD,
+			&costs.UnknownReservationCount, &costs.LedgerEntryCount)
+		if e != nil {
+			return ErrRecoveryRead
+		}
 		return nil
 	})
 	if err != nil {

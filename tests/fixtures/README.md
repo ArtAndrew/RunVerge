@@ -1,6 +1,6 @@
 # Explicit local synthetic peers
 
-[0.14.0-dev.beta1-organization.15](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15). For the packaged team walkthrough with a real local model, use the [organization installation guide](../../docs/ORGANIZATION-BUNDLE.md).
+[0.14.0-dev.beta1-organization.18](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.18). For the packaged team walkthrough with a real local model, use the [organization installation guide](../../docs/ORGANIZATION-BUNDLE.md).
 
 These peers perform no paid inference or real business action. They are opt-in
 test infrastructure, not part of normal startup or a production provider.

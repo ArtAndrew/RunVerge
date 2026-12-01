@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # TypeScript API example
 
-[0.14.0-dev.beta1-organization.15](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15). Build the SDK from this checkout when using the example with the organization preview.
+[0.14.0-dev.beta1-organization.18](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.18). Build the SDK from this checkout when using the example with the organization preview.
 
 Build `packages/typescript-sdk` first. Node.js 24 can run the example's TypeScript
 directly using built-in type stripping:

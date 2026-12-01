@@ -68,6 +68,43 @@ The registry stores one verified copy of the weights. For subsequent tenants on 
 
 Allow memory for one model process per active model-enabled tenant. Installation and budget quotas do not reserve host RAM. Provider resource measurements include model process CPU; the task ledger records actual external model charges only when financial evidence exists. Use this profile on a fresh tenant. In-place model enrollment on an existing provider tenant and full recovery of this topology have not been verified.
 
+## Update a dedicated tenant on the operator host
+
+Use an operator checkout or bundle containing the upgrade command and verified export support. The original .14 and .15 bundles predate these host tools. Keep their contents intact. Set `candidate` to the absolute path of the unpacked target bundle. Check its published archive checksum and its internal SHA256SUMS. Run the lifecycle and upgrade commands from the newer operator directory. The controller and privileged host commands must use the same provider registry. Set `tenant` to the customer reference. Have the tenant's archive key available in a private directory separate from the backup destination. [Archive key setup](LINUX-SERVER.md#dedicated-installations-for-a-provider-trial)
+
+1. Load the candidate image with `(cd "$candidate" && python3 scripts/provider_api.py bundle-image)`. Read the current generation and organization ID with the status command below. Preview the update while employees can still sign in. The preview checks the installed database's migration history and both image identities.
+2. Schedule a maintenance window. Suspend the selected generation and read the new generation from the suspension receipt. Export the suspended installation into a fresh private directory. The helper opens the encrypted archive with its key and verifies its receipt before recording it in the tenant registry.
+3. Apply the update using the suspended generation, the exact organization ID and the same archive key. The command checks the backup again, runs forward migrations, starts the new API and worker, and enrolls the packaged local response settings for model-enabled tenants. It returns the new active generation. A fresh corporate sign-in lets employees check their original tasks and review decisions.
+
+~~~sh
+python3 scripts/provider_provision.py --state-dir "$provider_state" --tenant "$tenant" --operation status
+python3 scripts/provider_upgrade.py --bundle "$candidate" --state-dir "$provider_state" --tenant "$tenant" --expected-generation "$active_generation"
+
+python3 scripts/provider_provision.py --state-dir "$provider_state" --tenant "$tenant" --operation suspend --expected-generation "$active_generation"
+python3 scripts/provider_provision.py --state-dir "$provider_state" --tenant "$tenant" --operation export --expected-generation "$suspended_generation" --keys-file "$archive_key" --out-dir "$new_backup"
+python3 scripts/provider_upgrade.py --bundle "$candidate" --state-dir "$provider_state" --tenant "$tenant" --apply --expected-generation "$suspended_generation" --confirm-organization-id "$organization_id" --keys-file "$archive_key"
+~~~
+
+If interrupted, retry the same apply command from the same candidate directory. It resumes the recorded upgrade. If the registry reports a change of identity, volume, network or image, inspect the host before taking further action. If Docker stopped midway through replacing a container and reports two containers for the same service, keep both stopped and have the host operator reconcile the old and replacement container identities before retrying. Retain the original bundle, the encrypted backup and the separate key. Rehearse disaster recovery separately. The dedicated provider CLI currently supports forward updates within one numbered organization preview series.
+
+## Recover an exported customer's work on a clean host
+
+At export time, save the successful JSON receipt somewhere independent of the backup and the provider registry. Record its `organization_id` and `receipt_sha256`. Keep the archive key in a separate private directory. For recovery, copy the encrypted archive, that key and the receipt to the replacement host. Install Docker Engine, Compose and Python 3, unpack the compatible organization bundle, verify its published checksum and make the pinned PostgreSQL image available locally.
+
+From the unpacked bundle, run the following command. Set `receipt_sha256` from the saved export receipt. Use absolute paths and directories owned by the operator with mode 0700. Keep the new settings directory separate from the key and archive.
+
+~~~sh
+install -d -m 0700 "$HOME/runverge-recovery"
+python3 scripts/provider_restore.py \
+  --directory "$HOME/runverge-recovery/trial-a" \
+  --backup-dir "$archive_dir" --keys-file "$archive_key" \
+  --expected-receipt-sha256 "$receipt_sha256"
+~~~
+
+The command verifies the archive, creates a separate PostgreSQL volume on a private Docker network, imports the history and prints the target project and intent file. **`committed_held`** means the history is available for authorized recovery reads. Employees' previous sessions do not grant access. The ordinary API and workers stay stopped. Repeating the command with the same paths and receipt inspects the recorded target. If a failure leaves an unrecorded container or a partial import, keep it in place and use the [target inspection instructions](ORGANIZATION-COMPOSE.md#restore-a-pre-upgrade-backup-for-inspection).
+
+To read a document, authorize a reader using the current access policy and select its candidate ID from `list-tasks`. The `read-result` output includes the document, its SHA-256, the recorded review decision when present and task costs at the backup cutoff. Those costs include work delegated to child agents. An unknown reservation can have a zero amount and still require reconciliation. [Recovery read commands](RECOVERY-READING.md#initialize-and-read)
+
 ## Submit and inspect an operation
 
 Choose an unused port and an idempotency key specific to the operation.

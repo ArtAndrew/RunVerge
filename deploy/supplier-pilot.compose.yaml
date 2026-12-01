@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Elastic-2.0
+services:
+  model-fetch:
+    command: [ollama-qwen]
+  model:
+    command: ["--model", "/models/qwen2.5-1.5b-ollama.gguf", "--alias", "qwen2.5-1.5b-instruct", "--host", "127.0.0.1", "--port", "11434", "--ctx-size", "4096", "--parallel", "1", "--threads", "2"]
+  seed:
+    environment:
+      RUNVERGE_SUPPLIER_PILOT: "1"

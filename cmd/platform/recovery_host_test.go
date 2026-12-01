@@ -279,8 +279,8 @@ func recoveryHostArchiveRoundTrip(t *testing.T, lostOutput, provision bool, with
 	if err = source.CompleteFixture(ctx, lease, content); err != nil {
 		t.Fatal(err)
 	}
-	var candidate string
-	if err = source.Pool.QueryRow(ctx, "SELECT id FROM task_candidates WHERE organization_id=$1", principal.OrganizationID).Scan(&candidate); err != nil {
+	var candidate, taskID string
+	if err = source.Pool.QueryRow(ctx, "SELECT id,task_id FROM task_candidates WHERE organization_id=$1", principal.OrganizationID).Scan(&candidate, &taskID); err != nil {
 		t.Fatal(err)
 	}
 	var accountingFixture *recoveryHostAccountingFixture
@@ -290,6 +290,10 @@ func recoveryHostArchiveRoundTrip(t *testing.T, lostOutput, provision bool, with
 	}
 	if lostOutput && !provision {
 		accountingFixture = prepareRecoveryHostAccountingFixture(t, ctx, source)
+	}
+	liveCosts, err := source.Costs(ctx, principal, taskID, storage.CostCursors{Limit: 100})
+	if err != nil || liveCosts.NextEntryCursor != "" {
+		t.Fatal("expected a complete source cost page", err)
 	}
 	var snapshot bytes.Buffer
 	report, err := source.ExportRecoverySnapshot(ctx, &snapshot, storage.DefaultRecoverySnapshotLimits())
@@ -478,6 +482,14 @@ func recoveryHostArchiveRoundTrip(t *testing.T, lostOutput, provision bool, with
 	var result storage.RecoveryResult
 	if err != nil || json.Unmarshal(out, &result) != nil || result.Content != content || !result.Notice.ExecutionHeld {
 		t.Fatal("result command failed", err)
+	}
+	expectedCosts := storage.RecoveryTaskCosts{
+		SpentMicroUSD: liveCosts.SpentMicroUSD, ReservedMicroUSD: liveCosts.ReservedMicroUSD,
+		UnknownMicroUSD: liveCosts.UnknownMicroUSD, UnknownReservationCount: liveCosts.UnknownReservationCount,
+		LedgerEntryCount: int64(len(liveCosts.Entries)),
+	}
+	if result.DecisionAtCut != nil || result.TaskCostsAtCut != expectedCosts {
+		t.Fatalf("unexpected recovered review or cost summary for unreviewed fixture: %+v", result.TaskCostsAtCut)
 	}
 	if err = os.WriteFile(scopesFile, []byte(`{"scopes":[]}`), 0600); err != nil {
 		t.Fatal(err)

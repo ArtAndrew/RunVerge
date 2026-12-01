@@ -25,13 +25,13 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def candidate_archive():
-    bundle = json.loads((ROOT / "bundle.json").read_bytes())
+def candidate_archive(directory=ROOT):
+    bundle = json.loads((directory / "bundle.json").read_bytes())
     architecture = {"aarch64": "arm64", "x86_64": "amd64"}.get(platform.machine())
     if bundle["format"] != "runverge-organization-bundle-v1" or bundle["architecture"] != architecture:
         raise BackupError("Choose the unpacked organization bundle for this Linux host.")
-    image = ROOT / "image.tar.gz"
-    checksums = (ROOT / "SHA256SUMS").read_text().splitlines()
+    image = directory / "image.tar.gz"
+    checksums = (directory / "SHA256SUMS").read_text().splitlines()
     hashes = [line.partition("  ")[0] for line in checksums if line.partition("  ")[2] == image.name]
     digest = hashlib.sha256()
     with image.open("rb") as stream:

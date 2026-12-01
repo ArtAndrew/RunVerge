@@ -1,6 +1,6 @@
 # Public contract 0.14.0
 
-[0.14.0-dev.beta1-organization.15](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15). The organization bundle uses API revision `0.14.0`. Use the protocol version in request headers.
+[0.14.0-dev.beta1-organization.18](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.18). The organization bundle uses API revision `0.14.0`. Use the protocol version in request headers.
 
 `GET /capabilities` describes implemented operations, support profiles, effective
 role observations and six onboarding personas. It grants no authority and does

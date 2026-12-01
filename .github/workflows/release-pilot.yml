@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: Elastic-2.0
+name: Released pilot on Linux AMD64
+on:
+  workflow_dispatch:
+permissions: {}
+
+jobs:
+  cold-install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ github.ref_name }}
+      REF_TYPE: ${{ github.ref_type }}
+    steps:
+      - name: Download the published archive and start the pilot
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$REF_TYPE" == tag && "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+-dev\.beta[0-9]+-organization\.[0-9]+$ ]]
+          [[ "$(uname -m)" == x86_64 ]]
+          cd "$(mktemp -d "$RUNNER_TEMP/runverge.XXXXXXXX")"
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$VERSION"
+          bundle="runverge-$VERSION-organization-linux-amd64"
+          for file in SHA256SUMS "$bundle.tar.gz"; do
+            curl --fail --location --silent --show-error --retry 3 --max-time 300 --output "$file" "$base/$file"
+          done
+          awk -v file="$bundle.tar.gz" 'NF == 2 && $2 == file { print; n++ } END { if (n != 1) exit 1 }' SHA256SUMS > selected.sha256
+          sha256sum --strict --check selected.sha256
+          tar --extract --gzip --preserve-permissions --no-same-owner --file "$bundle.tar.gz"
+          cd "$bundle"
+          test -z "$(docker volume ls -q --filter label=com.docker.compose.project=runverge-offers-trial)"
+          export TMPDIR="$RUNNER_TEMP/pilot-private"
+          mkdir -m 700 "$TMPDIR"
+          start=$SECONDS
+          python3 scripts/pilot_start.py
+          curl --fail --silent --show-error --max-time 10 --output /dev/null http://127.0.0.1:8080/readyz
+          python3 - <<'PY'
+          import json, os, urllib.request
+          from pathlib import Path
+          [directory] = Path(os.environ['TMPDIR']).glob('runverge-offers-trial-access-*')
+          principals = set()
+          for role in ('owner', 'buyer', 'reviewer'):
+              identity = json.loads((directory / f'{role}.json').read_text())
+              headers = {'Authorization': 'Bearer ' + identity['token'], 'X-Organization-ID': identity['organization_id'], 'X-Platform-API-Version': os.environ['VERSION'].split('-')[0]}
+              request = urllib.request.Request('http://127.0.0.1:8080/api/v1/me', headers=headers)
+              with urllib.request.urlopen(request, timeout=10) as response:
+                  me = json.load(response)['data']
+              assert me['organization_id'] == identity['organization_id'] and me['principal_id']
+              principals.add(me['principal_id'])
+          assert len(principals) == 3
+          PY
+          echo "Cold startup and three sign-ins took $((SECONDS-start)) seconds; download through sign-in took $SECONDS seconds." | tee -a "$GITHUB_STEP_SUMMARY"

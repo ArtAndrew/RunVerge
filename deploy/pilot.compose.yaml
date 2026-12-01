@@ -2,7 +2,7 @@
 name: runverge-pilot
 
 x-runverge: &runverge
-  image: runverge:team-pilot-local
+  image: ${RUNVERGE_PILOT_IMAGE:-runverge:team-pilot-local}
   build:
     context: ..
     dockerfile: Dockerfile

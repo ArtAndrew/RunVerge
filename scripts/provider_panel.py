@@ -24,7 +24,7 @@ RU = {
     'Generation': 'Поколение', 'Missed intervals': 'Пропущено интервалов',
     'Active': 'Работает', 'Suspended': 'Приостановлена', 'Provisioning': 'Создаётся',
     'Suspending': 'Приостанавливается', 'Resuming': 'Возобновляется',
-    'Deleting': 'Удаляется', 'Deleted': 'Удалена', 'Unavailable': 'Недоступно',
+    'Upgrading': 'Обновляется', 'Deleting': 'Удаляется', 'Deleted': 'Удалена', 'Unavailable': 'Недоступно',
     'Awaiting sample': 'Ожидается замер', 'Previous generation': 'Прошлое поколение',
     'Stale sample': 'Замер устарел', 'Measured': 'Измерено', 'Gap': 'Пропуск',
     'Baseline': 'Начало отсчёта',
@@ -36,7 +36,7 @@ RU = {
 
 LIFECYCLE = {
     'active': 'Active', 'suspended': 'Suspended', 'provisioning': 'Provisioning',
-    'suspending': 'Suspending', 'resuming': 'Resuming', 'deleting': 'Deleting',
+    'suspending': 'Suspending', 'resuming': 'Resuming', 'deleting': 'Deleting', 'upgrading': 'Upgrading',
     'deleted': 'Deleted', 'unavailable': 'Unavailable',
 }
 FRESHNESS = {

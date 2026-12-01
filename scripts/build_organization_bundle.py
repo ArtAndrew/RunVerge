@@ -36,6 +36,7 @@ DEPLOYMENT_FILES = (
     "examples/supplier-offers/03-conflicting-terms.txt",
     "deploy/compose.yaml",
     "deploy/organization.compose.yaml",
+    "deploy/provider-restore.compose.yaml",
     "deploy/mcp-document.example.json",
     "deploy/organization-install.example.json",
     "deploy/organization-local-model.compose.yaml",
@@ -43,7 +44,9 @@ DEPLOYMENT_FILES = (
     "deploy/organization-github-ci-sources.compose.yaml",
     "deploy/organization-recovered.compose.yaml",
     "deploy/pilot.compose.yaml",
+    "deploy/supplier-pilot.compose.yaml",
     "deploy/pilot-model.sh",
+    "deploy/pilot-postgres.sh",
     "deploy/keycloak/runverge-client.json",
     "deploy/postgres/10-runtime.sql",
     "deploy/postgres/20-profile.sh",
@@ -62,6 +65,9 @@ DEPLOYMENT_FILES = (
     "scripts/provider_provision.py",
     "scripts/provider_reconciliation.py",
     "scripts/provider_usage.py",
+    "scripts/provider_upgrade.py",
+    "scripts/provider_restore.py",
+    "scripts/pilot_start.py",
     "docs/PROVIDER-API.md",
     "docs/LINUX-SERVER.md",
     "scripts/server_setup.py",
@@ -78,6 +84,7 @@ DEPLOYMENT_FILES = (
     "docs/ORGANIZATION-BUNDLE.md",
     "docs/TEAM-REVIEW.md",
     "docs/TWO-PERSON-PILOT.md",
+    "docs/SUPPLIER-PILOT.md",
     "docs/MCP-READ.md",
     "docs/ORGANIZATION-COMPOSE.md",
     "docs/GITHUB-CI.md",
@@ -292,6 +299,11 @@ def write_bundle(output, image, identity, files):
     entries["README.md"] = (
         f"# RunVerge {identity['version']} for Linux {identity['architecture']}\n\n"
         "Run one task with a colleague using your organization's sign-in and a local CPU model. Use fictional material for this development build.\n\n"
+        "## Try a supplier comparison locally\n\n"
+        "On Linux with Docker Engine, Compose and Python 3, run `python3 scripts/pilot_start.py` from this unpacked directory. "
+        "It starts Workspace on loopback with a local CPU model, a published comparison agent and three private sign-in files. "
+        "The first start downloads about 986 MB of model weights. [Sign in and compare offers with a colleague](docs/SUPPLIER-PILOT.md).\n\n"
+        "## Set up corporate sign-in\n\n"
         "On the Linux server, prepare a Workspace HTTPS certificate and key, an OIDC client secret, and the first owner's stable subject. "
         "The [setup guide](docs/ORGANIZATION-BUNDLE.md#install-and-sign-in) lists filenames, callback settings and Docker requirements.\n\n"
         "Copy the setup template once and replace its angle-bracket fields with your own values. "

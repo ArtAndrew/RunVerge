@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # RunVerge Python SDK
 
-[0.14.0-dev.beta1-organization.15](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15). For a runnable client, see the [Python example](../../examples/python/README.md).
+[0.14.0-dev.beta1-organization.18](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.18). For a runnable client, see the [Python example](../../examples/python/README.md).
 
 API0.14 model metadata exposes `accounting_mode` (`metered` or
 `operator_unmetered_local`) and input/output/request-time bounds. A local zero

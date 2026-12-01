@@ -1,5 +1,8 @@
 # RunVerge team pilot on Linux
 
+For the .18 organization download, follow [Compare two supplier offers with a colleague](SUPPLIER-PILOT.md). The source-build profile below starts the announcement-writing example.
+
+
 Use this profile on a trusted Linux host with Docker Engine and Docker Compose
 with `up --wait` support. Use synthetic or sanitized test data. Check the server
 with `uname -m`: `x86_64` is Linux amd64 (Intel or AMD), and `aarch64` is Linux

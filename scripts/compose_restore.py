@@ -107,11 +107,14 @@ def import_archive(args, run, stage, database_url):
     return target
 
 
-def execute(args):
+def execute(args, *, expected_runtime=None):
     if sys.platform != "linux":
         raise BackupError("Run this command on the Linux host of the Compose project.")
     with recovery_workspace() as (config, stage):
         image, db, database_url = installed_database(config, args.project, for_restore=True)
+
+        if expected_runtime is not None and (image, db) != expected_runtime:
+            raise BackupError("Recovery API image or database container differs from the reserved placement.")
 
         def run(label, *options, mounts=()):
             return archive_command(

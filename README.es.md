@@ -1,51 +1,52 @@
 # RunVerge
 
-**Un espacio de trabajo autogestionado para equipos que encargan tareas a agentes y revisan los resultados.**
+**Un espacio de trabajo autoalojado para equipos que encargan tareas a agentes y revisan el resultado antes de usarlo.**
 
-[**0.14.0-dev.beta1-organization.15 · Descargas y notas de la versión**](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15) · [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
+Publica un agente para una tarea recurrente, fija un presupuesto y elige quién revisará el borrador. Cada tarea conserva el material original, las correcciones y la decisión sobre la versión revisada. Los desarrolladores también pueden crear agentes y enviar tareas por API.
+
+[0.14.0-dev.beta1-organization.18](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.18) · [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
+
+## Pruébalo con un comprador y un revisor
+
+Hay dos ofertas por 80 soportes y un presupuesto de **1.250 EUR** con transporte incluido. Esto es lo que se puede comprobar en los documentos de ejemplo.
+
+| Proveedor | Qué dice la oferta | Qué falta por aclarar |
+| --- | --- | --- |
+| Alder | 80 × 15 EUR = 1.200 EUR antes del transporte. | ¿Costará el envío 50 EUR o menos? |
+| Birch | 80 × 16 USD = 1.280 USD con transporte. | ¿Qué tipo de cambio aplica el departamento de compras? |
+
+Usa el ejemplo, pega las condiciones o importa texto UTF-8 (TXT, CSV, TSV o Markdown). El encargo y las dos ofertas comparten un límite de 16 KiB. Si tienes un PDF o un Excel, copia las filas pertinentes. El agente prepara la comparación. Envía la versión guardada a un colega para que contraste las cifras con las ofertas, la acepte o pida un cambio. Descarga el documento aceptado y su registro de aprobación. El agente queda listo para las siguientes ofertas. [Ofertas de ejemplo y solución](examples/supplier-offers/README.md) · [Resultado de la prueba](docs/PILOT-RESULTS.md)
+
+Si ninguna cita coincide con un archivo importado, quien revisa ve su nombre y puede añadir al proveedor omitido a la hoja de cálculo.
 
 ![Tarea, borrador, asignación, revisión y decisión guardada](docs/images/es/workflow.svg)
 
-Entrega al agente una tarea y sus materiales. Cuando guarde un borrador, asígnaselo a un compañero. Lo encontrará en **Asignadas a mí** y podrá aceptarlo o pedir cambios. El borrador y la decisión quedan en el historial.
+## Instalar el piloto en Linux
 
-## Instalación en Linux
+Descargas para Linux — [AMD64](https://github.com/ArtAndrew/RunVerge/releases/download/0.14.0-dev.beta1-organization.18/runverge-0.14.0-dev.beta1-organization.18-organization-linux-amd64.tar.gz) · [ARM64](https://github.com/ArtAndrew/RunVerge/releases/download/0.14.0-dev.beta1-organization.18/runverge-0.14.0-dev.beta1-organization.18-organization-linux-arm64.tar.gz) · [SHA256SUMS](https://github.com/ArtAndrew/RunVerge/releases/download/0.14.0-dev.beta1-organization.18/SHA256SUMS)
 
-Elige el archivo para tu servidor Linux (AMD64 o ARM64), comprueba su SHA-256 y descomprímelo. Necesitarás Docker Compose, Python 3, un certificado HTTPS y un cliente OIDC.
+Descarga el archivo AMD64 o ARM64 de tu servidor, comprueba su SHA-256 y descomprímelo. Ejecuta este comando desde esa carpeta. Necesitas Docker Engine, Docker Compose y Python 3.
 
-[Instalación e inicio de sesión](docs/ORGANIZATION-BUNDLE.md#install-and-sign-in) · [Operaciones del proveedor](docs/PROVIDER-API.md)
+```sh
+python3 scripts/pilot_start.py
+```
 
-## Pruébalo con otra persona
+El piloto abre Workspace en la dirección local con Qwen en CPU e indica dónde encontrar los archivos de acceso del comprador, el revisor y el propietario. La primera ejecución descarga unos 986 MB de pesos y las imágenes de contenedor. Para un servidor remoto usa un túnel SSH. Para empleados hay una instalación con HTTPS y OIDC.
 
-Compara dos ofertas de proveedores. Una persona entrega las condiciones al agente y asigna el borrador a un colega. Este contrasta los precios y los plazos con los originales y acepta el resultado o pide una corrección.
+[Probar el piloto](docs/SUPPLIER-PILOT.md) · [Instalar para una organización](docs/ORGANIZATION-BUNDLE.md#install-and-sign-in) · [Operaciones del proveedor](docs/PROVIDER-API.md)
 
-[Pruébalo con otra persona](examples/supplier-offers/README.md)
+## Qué aporta RunVerge
 
-El administrador de la organización puede elegir un límite de 256 o 1024 tokens de salida para Qwen en CPU. El cambio se aplica a tareas nuevas y conserva los borradores y las decisiones anteriores. [Ajustar la longitud de las respuestas locales](docs/LOCAL-MODELS.md#change-the-response-limit-in-an-installed-team)
-
-## A quién le sirve
-
-A equipos de operaciones que preparan avisos o procedimientos, equipos de ingeniería que revisan trabajo generado con IA y desarrolladores que buscan un espacio interno con API. Empieza con una tarea recurrente que alguien de tu equipo ya revise.
-
-## Qué controla RunVerge
-
-- El revisor asignado decide sobre un borrador guardado. Cada nuevo borrador tiene su propia asignación.
-- Una solicitud de cambios conserva los comentarios. Otra ejecución del modelo requiere una confirmación aparte.
-- La tarea muestra el límite, los gastos confirmados y los importes pendientes de conciliar. El revisor compara el texto con los materiales de origen.
+Además de ejecutar agentes, incluye acceso de empleados, publicación de agentes, presupuestos, historial de versiones y asignación de revisiones. Puede trabajar un solo agente o una pareja que redacte y revise. Un colega toma la decisión final. Workspace separa los gastos confirmados de las solicitudes pendientes de conciliación.
 
 ![Presupuesto, gasto confirmado e importes pendientes](docs/images/es/execution-controls.svg)
 
-## Cómo encaja con otras herramientas
-
-LangChain, LangGraph, Deep Agents y DeepSeek Harness ofrecen formas de construir o personalizar agentes. RunVerge aporta al equipo la interfaz de trabajo, la revisión asignada, el historial y un perfil de instalación en Linux.
-
 ![Frameworks de agentes y flujo de equipo de RunVerge](docs/images/es/starting-points.svg)
 
-## Interfaces para desarrollo
+Después de comparar dos ofertas, ¿usarías el agente para la siguiente compra? Cuéntanos qué comprobación te llevó más tiempo. [GitHub Discussions](https://github.com/ArtAndrew/RunVerge/discussions)
 
-[API HTTP](contracts/openapi.json) · [SDK de Python](packages/python-sdk) · [SDK de TypeScript](packages/typescript-sdk) · [Adaptador MCP](docs/MCP-ADAPTER.md)
+## Interfaces de desarrollo
 
-Versión preliminar para datos de prueba. El flujo de trabajo en equipo se probó en Linux ARM64. También hay un archivo para AMD64.
+[HTTP API](contracts/openapi.json) · [Python SDK](packages/python-sdk) · [TypeScript SDK](packages/typescript-sdk) · [Adaptador MCP](docs/MCP-ADAPTER.md)
 
-## Licencia
-
-El servidor y la interfaz web usan ELv2. Los SDK de cliente y los ejemplos usan Apache 2.0.
+Versión preliminar para pilotos con datos de prueba. Servidor y Workspace bajo [ELv2](LICENSE). SDK de cliente y ejemplos bajo [Apache 2.0](packages/python-sdk/LICENSE).

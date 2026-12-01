@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Elastic-2.0
+# A separate recovery database. The prepared API container supplies settings for inspection.
+services:
+  api:
+    profiles: [inspection]
+    ports: !reset []
+    restart: "no"
+  worker:
+    profiles: [inspection]
+    restart: "no"
+networks:
+  default:
+    internal: true

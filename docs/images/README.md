@@ -1,6 +1,6 @@
 # README diagrams
 
-[0.14.0-dev.beta1-organization.15](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15). The Linux installation flow and named review shown here apply to the organization preview.
+[0.14.0-dev.beta1-organization.18](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.18). The Linux installation flow and named review shown here apply to the organization preview.
 
 All three diagrams have English, Russian, Spanish, Brazilian Portuguese, German, French and Simplified Chinese versions. Each README links to its own language. Brand names, API, CLI, SDK, PostgreSQL and version identifiers remain unchanged.
 

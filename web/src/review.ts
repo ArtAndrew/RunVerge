@@ -24,13 +24,20 @@ export async function bindCandidate(task:Task,candidates:TaskCandidate[],artifac
   if (!freshExecutionMetadata(task)) throw new Error('Обновите задачу: не получены актуальные сведения о попытке и лимитах.')
   const candidate=candidates.find(value=>value.id===task.candidate_id)
   if (!candidate || candidate.task_id!==task.id || candidate.organization_id!==task.organization_id || candidate.run_id!==task.current_run_id) throw new Error('Не получен черновик текущей попытки. Обновите данные перед решением.')
+  const artifact=await verifiedCandidateArtifact(task,candidate,artifacts)
+  return {task:{...task},candidate:{...candidate},artifact:{...artifact}}
+}
+
+// Historical links can display an immutable candidate from an earlier run.
+export async function verifiedCandidateArtifact(task:Task,candidate:TaskCandidate,artifacts:Artifact[]):Promise<Artifact> {
+  if (candidate.task_id!==task.id || candidate.organization_id!==task.organization_id) throw new Error('Эта версия недоступна.')
   const artifact=artifacts.find(value=>value.id===candidate.artifact_id && value.version===candidate.artifact_version)
   if (!artifact || artifact.task_id!==task.id || artifact.organization_id!==task.organization_id || typeof artifact.content!=='string') throw new Error('Не получена точная версия материала. Обновите данные перед решением.')
   if (!/^[0-9a-f]{64}(?![\s\S])/.test(candidate.content_digest)) throw new Error('Некорректная контрольная сумма материала.')
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(artifact.content))
   const digest=[...new Uint8Array(bytes)].map(value=>value.toString(16).padStart(2,'0')).join('')
   if (digest!==candidate.content_digest) throw new Error('Текст материала не совпал с сохранённой контрольной суммой. Решение заблокировано; обновите данные.')
-  return {task:{...task},candidate:{...candidate},artifact:{...artifact}}
+  return artifact
 }
 
 export function reviewPayload(snapshot:ReviewSnapshot,decision:ReviewDecision,reason:string):ReviewTask {

@@ -94,7 +94,7 @@ def read_plan(path):
     if 'lifecycle' in value:
         lifecycle = value['lifecycle']
         require(isinstance(lifecycle, dict)
-                and lifecycle.get('state') in ('active', 'suspending', 'suspended', 'resuming', 'deleting', 'deleted')
+                and lifecycle.get('state') in ('active', 'suspending', 'suspended', 'resuming', 'upgrading', 'deleting', 'deleted')
                 and type(lifecycle.get('generation')) is int and lifecycle['generation'] > 0,
                 'Invalid private lifecycle record')
     return value
@@ -134,12 +134,12 @@ def owned_settings(directory):
                 'Dedicated private database settings are incomplete')
 
 
-def compose_command(project, *, oidc=False, model=False):
+def compose_command(project, *, oidc=False, model=False, directory=REPO):
     base = [*DOCKER, 'compose', '--env-file', '/dev/null', '--project-name', project,
             '--file', str(REPO / 'deploy/compose.yaml')]
     if oidc:
         for name in ('organization.compose.yaml', 'provider-oidc.compose.yaml'):
-            base.extend(['--file', str(REPO / 'deploy' / name)])
+            base.extend(['--file', str(directory / 'deploy' / name)])
     if model:
         base.extend(['--file', str(REPO / 'deploy/provider-local-model.compose.yaml')])
     return base
@@ -155,8 +155,8 @@ def executors(plan):
     return ('api', 'model', 'worker') if plan.get('local_model') else EXECUTORS
 
 
-def plan_compose(plan):
-    return compose_command(plan['project'], oidc=bool(plan.get('sso_profile')), model=bool(plan.get('local_model')))
+def plan_compose(plan, directory=REPO):
+    return compose_command(plan['project'], oidc=bool(plan.get('sso_profile')), model=bool(plan.get('local_model')), directory=directory)
 
 
 def placement(plan, compose, env, *, timeout=120):
@@ -327,7 +327,8 @@ def provision(root, spec):
         env = deployment_environment(root, record, spec)
         if plan_file.exists() or plan_file.is_symlink():
             plan = read_plan(plan_file)
-            require(all(plan.get(key) == value for key, value in spec.items()),
+            initial = dict(plan, image_id=plan.get('provisioned_image', plan['image_id']))
+            require(all(initial.get(key) == value for key, value in spec.items()),
                     'This tenant already has a different immutable provisioning request')
         else:
             provider_capacity.check_new(root, spec)
@@ -360,7 +361,7 @@ def provision(root, spec):
 
         if plan['state'] == 'ready':
             phase = lifecycle_state(plan)['state']
-            require(phase not in ('deleting', 'deleted'), 'This tenant reference is retired')
+            require(phase not in ('deleting', 'deleted', 'upgrading'), 'This tenant is retired or undergoing an upgrade')
             states = observe(plan, compose, env)
             if phase in ('active', 'suspended'):
                 require(state_matches(states, phase), 'Installation processes differ from the saved lifecycle state')
@@ -491,8 +492,16 @@ def export_archive(root, record, plan, env, keys, output):
     result = json.loads(raw)
     digest = result.get('receipt_sha256', '')
     require(re.fullmatch(r'[a-f0-9]{64}', digest), 'Archive receipt unavailable. Inspect the private output')
+    from compose_backup import BackupError, bind, mount_file, recovery_workspace, verify_archive
+
+    try:
+        with recovery_workspace() as (config, work):
+            mounts = [bind(work, '/work'), mount_file(work, keys, 'keys.json')]
+            verify_archive(config, work, plan['image_id'], output, mounts, digest, result['manifest'])
+    except BackupError as error:
+        raise ValueError('Archive created but verification failed. Inspect the saved archive before continuing') from error
     return {'tenant': plan['tenant'], 'organization_id': plan['organization_id'], 'lifecycle': lifecycle_state(plan),
-            'archive_directory': str(output), 'receipt_sha256': digest}
+            'archive_directory': str(output), 'receipt_sha256': digest, 'verified': True}
 
 
 def managed_volumes(plan):
@@ -557,11 +566,14 @@ def assert_database_scope(plan, db, env):
     # The validated ID is ASCII hex. Credentials stay inside the already
     # selected database container and the query emits only a boolean.
     sql = "SELECT count(*)=1 AND min(id)='" + org + "' FROM public.organizations;"
+    require(database_query(db, env, sql, 'Check dedicated database ownership') == 't',
+            'Expected exactly the selected organization in the dedicated database')
+
+
+def database_query(db, env, sql, label):
     psql = ('PGPASSWORD="$POSTGRES_PASSWORD" exec psql -h 127.0.0.1 '
             '-U "$POSTGRES_USER" -d "$POSTGRES_DB" -X -At -v ON_ERROR_STOP=1 -c "$1"')
-    require(command([*DOCKER, 'exec', db, '/bin/sh', '-c', psql, 'scope', sql], env,
-                    'Check the selected database contains one organization') == 't',
-            'Deletion requires exactly the selected organization in the dedicated database')
+    return command([*DOCKER, 'exec', db, '/bin/sh', '-c', psql, 'query', sql], env, label)
 
 
 def check_volume(plan, deletion, name, env, *, mark=False):
@@ -712,6 +724,9 @@ def operate(root, tenant, operation, expected, *, keys_file=None, output=None, c
         env = deployment_environment(root, record, plan)
         compose = plan_compose(plan)
         current = lifecycle_state(plan)
+        if current['state'] == 'upgrading':
+            require(operation == 'status', 'Finish the existing upgrade before changing this installation')
+            return dict(receipt(plan), upgrade_target=plan['upgrade']['target_version'])
         if operation == 'delete':
             return delete_installation(record, path, plan, compose, env, expected, confirmed_org)
         if current['state'] in ('deleting', 'deleted'):
@@ -724,12 +739,20 @@ def operate(root, tenant, operation, expected, *, keys_file=None, output=None, c
         if operation == 'export':
             require(current['state'] == 'suspended' and current['generation'] == expected
                     and state_matches(states, 'suspended'), 'Export requires the current confirmed suspension')
-            return export_archive(root, record, plan, env, keys_file, output)
+            result = export_archive(root, record, plan, env, keys_file, output)
+            plan['verified_export'] = {'generation': expected, 'image': plan['image_id'],
+                                       'digest': result['receipt_sha256'], 'directory': result['archive_directory']}
+            save_plan(path, plan)
+            return result
 
         source, transition, target = (('active', 'suspending', 'suspended') if operation == 'suspend'
                                       else ('suspended', 'resuming', 'active'))
         generation = expected + 1
         if current['generation'] == generation and current['state'] == target:
+            previous_upgrade = plan.get('upgrade', {})
+            require(not (operation == 'resume' and previous_upgrade.get('step') == 'complete'
+                         and previous_upgrade.get('generation') == expected),
+                    'This generation completed an upgrade, not the requested resume')
             require(state_matches(states, target), 'Completed lifecycle operation differs from current processes')
             return receipt(plan)
         if current['generation'] == expected and current['state'] == source:

@@ -1,51 +1,52 @@
 # RunVerge
 
-**一套自托管团队工作台，用来给智能体分配任务、审核结果并保留记录。**
+**一个可自行部署的智能体工作台，适合需要分派任务、核对 AI 草稿并共同审批的团队。**
 
-[**0.14.0-dev.beta1-organization.15 · 下载与版本说明**](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15) · [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
+为重复性工作发布一个智能体，设定预算，再指定审核人。每项任务都保留原始资料、草稿、修改记录和对应版本的审核决定。开发者也可以通过 API 创建智能体和提交任务。
+
+[0.14.0-dev.beta1-organization.18](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.18) · [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
+
+## 两人试用：采购人员与审核人
+
+采购人员要买 80 个支架，含运费预算为 **1,250 欧元**。根据示例中的两份报价，可以核实以下信息。
+
+| 供应商 | 报价中可以确定的信息 | 仍需确认 |
+| --- | --- | --- |
+| Alder | 80 × 15 欧元 = 1,200 欧元，不含运费。 | 运费是否在 50 欧元以内？ |
+| Birch | 80 × 16 美元 = 1,280 美元，含运费。 | 采购部门采用什么汇率换算成欧元？ |
+
+可以使用内置示例、粘贴条款，或导入 UTF-8 文本（TXT、CSV、TSV、Markdown）。任务说明和两份报价合计最多 16 KiB。对于 PDF 或 Excel 报价，可以复制相关行。智能体生成比较草稿后，把保存的版本发给同事。同事可以对照原文核实数据，接受草稿或要求修改。接受后可下载文档和审批记录。下次比较报价时可以继续使用同一智能体。 [示例报价与参考答案](examples/supplier-offers/README.md) · [试运行结果](docs/PILOT-RESULTS.md)
+
+若导入的文件中没有可核对的引文，审核人会看到文件名，并可在价格表中补上遗漏的供应商。
 
 ![任务、草稿、指定审核人、审核和记录决定](docs/images/zh-CN/workflow.svg)
 
-把任务和参考资料交给智能体。草稿保存后，指定一位同事审核。同事可以在**分配给我的审核**中打开草稿，接受结果或提出修改意见。草稿和决定都会留在任务历史中。
+## 在 Linux 上启动试用环境
 
-## 在 Linux 上安装
+Linux 下载 — [AMD64](https://github.com/ArtAndrew/RunVerge/releases/download/0.14.0-dev.beta1-organization.18/runverge-0.14.0-dev.beta1-organization.18-organization-linux-amd64.tar.gz) · [ARM64](https://github.com/ArtAndrew/RunVerge/releases/download/0.14.0-dev.beta1-organization.18/runverge-0.14.0-dev.beta1-organization.18-organization-linux-arm64.tar.gz) · [SHA256SUMS](https://github.com/ArtAndrew/RunVerge/releases/download/0.14.0-dev.beta1-organization.18/SHA256SUMS)
 
-选择适合 Linux 服务器的安装包（AMD64 或 ARM64），核对 SHA-256 后解压。安装需要 Docker Compose、Python 3、HTTPS 证书和用于企业登录的 OIDC 客户端。
+下载适合服务器的 AMD64 或 ARM64 安装包，核对 SHA-256 后解压。在解压目录中运行下面的命令。需要 Docker Engine、Docker Compose 和 Python 3。
 
-[安装与首次登录](docs/ORGANIZATION-BUNDLE.md#install-and-sign-in) · [服务提供商运维指南](docs/PROVIDER-API.md)
+```sh
+python3 scripts/pilot_start.py
+```
 
-## 和同事一起试用
+启动程序会在本机地址打开 Workspace，使用 CPU 运行 Qwen，并显示采购人员、审核人和所有者各自登录文件的位置。首次运行需下载约 986 MB 的模型权重及容器镜像。远程试用可通过 SSH 隧道连接；供员工使用时可部署 HTTPS 和 OIDC 企业登录。
 
-比较两家供应商的报价。一位同事把报价条款交给智能体，再将生成的草稿分配给另一位同事。审核人对照原文核实价格和交付日期，然后接受结果或要求修改。
+[试用指南](docs/SUPPLIER-PILOT.md) · [企业安装](docs/ORGANIZATION-BUNDLE.md#install-and-sign-in) · [服务提供商运维](docs/PROVIDER-API.md)
 
-[和同事一起试用](examples/supplier-offers/README.md)
+## RunVerge 提供什么
 
-组织所有者可以将本地 CPU 版 Qwen 的输出上限设为 256 或 1024 个 token。新设置对新任务生效，之前的草稿和审核决定都会保留。 [设置本地模型的回复长度](docs/LOCAL-MODELS.md#change-the-response-limit-in-an-installed-team)
-
-## 适用团队
-
-适合起草通知和流程的运营团队、审核 AI 产出的技术团队，以及需要带 API 的内部工作台的开发者。可以从一项已经有人负责审核的重复任务开始。
-
-## RunVerge 如何管理任务
-
-- 指定的审核人针对已保存的草稿作出决定。新的草稿可以重新指定审核人。
-- 修改请求会保留反馈。再次运行模型需要单独确认。
-- 任务限额、已确认费用和待核对金额分别显示。审核人根据参考资料核对草稿。
+除智能体运行环境外，RunVerge 还提供员工登录、智能体发布、任务预算、版本历史和审核分派。可以使用单个智能体，也可以由两个智能体负责起草和复核。最终由同事审批。Workspace 分开显示已确认的费用和仍需核对的请求。
 
 ![任务预算、已确认费用和待核对金额](docs/images/zh-CN/execution-controls.svg)
 
-## 与其他工具如何配合
-
-LangChain、LangGraph、Deep Agents 和 DeepSeek Harness 提供构建和定制智能体的工具。RunVerge 提供团队工作台、指定审核、任务历史和 Linux 部署流程。
-
 ![智能体框架与 RunVerge 团队流程](docs/images/zh-CN/starting-points.svg)
 
-## 开发者接口
+比较完两份报价后，下次采购时你还会用这个智能体吗？欢迎告诉我们哪一步审核最费时间。 [GitHub Discussions](https://github.com/ArtAndrew/RunVerge/discussions)
+
+## 开发接口
 
 [HTTP API](contracts/openapi.json) · [Python SDK](packages/python-sdk) · [TypeScript SDK](packages/typescript-sdk) · [MCP 适配器](docs/MCP-ADAPTER.md)
 
-这是供测试数据使用的开发预览版。团队协作流程已在 Linux ARM64 上验证，同时提供 AMD64 安装包。
-
-## 许可证
-
-服务端和 Web 工作台使用 ELv2。客户端 SDK 和示例使用 Apache 2.0。
+供测试数据试用的预览版。 服务端和 Workspace 使用 [ELv2](LICENSE) 许可证。客户端 SDK 和示例使用 [Apache 2.0](packages/python-sdk/LICENSE) 许可证。

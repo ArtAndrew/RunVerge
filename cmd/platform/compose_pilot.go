@@ -205,14 +205,22 @@ func seedComposePilot(ctx context.Context, s *storage.Store) error {
 			return errors.New("cannot prepare the pilot using its original owner")
 		}
 		model := composePilotModel(owner.OrganizationID)
+		budget := int64(1_000_000)
+		starter := domain.CreateAgent{
+			Name: pilotAgent, Model: pilotModel, BudgetMicroUSD: &budget,
+			Instructions: "Write the requested short draft using only the facts supplied in the task. Keep dates and numbers exact. Answer in the language of the task. Say what is missing rather than inventing facts. Return a draft for a person to review.",
+		}
+		if os.Getenv("RUNVERGE_SUPPLIER_PILOT") == "1" {
+			model.MaxOutputTokens = 1024
+			model.TimeoutMilliseconds = 300000
+			starter.Name = "Supplier offer comparison"
+			starter.OutputFormat = domain.SupplierComparisonV1
+			starter.Instructions = "Compare each supplier against the buyer's requirements in the language of the task. Give the original currency, quantity, unit price, freight and quoted delivery date or lead time. Cite the supplier's exact words in each row. Calculate delivered totals only from explicit terms. List the questions the buyer still needs answered. If freight or an exchange rate is missing, leave the delivered comparison open."
+		}
 		if _, err := s.InstallModelConnection(ctx, model); err != nil {
 			return errors.New("cannot install the Compose pilot model")
 		}
-		budget := int64(1_000_000) // Matches the first-task form's default task limit.
-		draft, err := s.CreateAgent(ctx, actor, "compose-pilot-v1-agent", domain.CreateAgent{
-			Name: pilotAgent, Model: pilotModel, BudgetMicroUSD: &budget,
-			Instructions: "Write the requested short draft using only the facts supplied in the task. Keep dates and numbers exact. Answer in the language of the task. Say what is missing rather than inventing facts. Return a draft for a person to review.",
-		})
+		draft, err := s.CreateAgent(ctx, actor, "compose-pilot-v1-agent", starter)
 		var agent domain.Agent
 		if err != nil || json.Unmarshal(draft, &agent) != nil || agent.ID == "" {
 			return errors.New("cannot create the Compose pilot starter agent")

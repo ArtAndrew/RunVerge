@@ -87,10 +87,17 @@ main,.panel,.task-list,.list-toolbar,.task-table-wrap{min-width:0}.task-table-wr
 .task-source-details pre { max-height: 45vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .offer-report { min-width: 0; }
 .offer-scroll { max-width: 100%; overflow-x: auto; }
-.offer-report table { width: 100%; border-collapse: collapse; }
+.offer-report table { width: 100%; min-width: 46rem; table-layout: fixed; border-collapse: collapse; }
+.offer-report thead th:nth-child(1) { width: 17%; }
+.offer-report thead th:nth-child(2) { width: 24%; }
+.offer-report thead th:nth-child(3) { width: 36%; }
+.offer-report thead th:nth-child(4) { width: 23%; }
 .offer-report th, .offer-report td { text-align: start; vertical-align: top; padding: .5rem; border-bottom: 1px solid #d5dfda; overflow-wrap: anywhere; white-space: pre-wrap; }
 .offer-source figure { margin: .65rem 0; }
 .offer-source figcaption { color: #4b5851; font-size: .85em; }
 .offer-source blockquote { margin: .2rem 0 0; padding-inline-start: .55rem; border-inline-start: 2px solid #aebfb4; }
 .offer-source mark { background-color: #fff0a8; color: #24281f; }
 .offer-report details { margin: .75rem 0; }
+
+.offer-calculation-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .75rem; margin-block: .75rem; }
+.offer-calculation summary { cursor: pointer; }

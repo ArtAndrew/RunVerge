@@ -14,6 +14,8 @@ The commands run on the trusted recovery host. They are not a remote login servi
 or a team-access feature. They never use `DATABASE_URL` implicitly and never start
 workers or bootstrap an owner from the backup.
 
+When reading a saved candidate, `decision_at_cut` identifies the recorded review decision, its historical principal, method and time. It appears only for a decided candidate. `task_costs_at_cut` gives the task's reserved and spent micro-USD, unresolved amount and reservation count, and the number of ledger entries in its subtree. Integer amounts and counts are serialized as decimal strings. Read the cutoff in the accompanying notice before comparing these values with a later bill.
+
 ## Prepare current access independently
 
 The host operator must establish which people may read which organizations using

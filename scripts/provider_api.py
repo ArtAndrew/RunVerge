@@ -231,7 +231,8 @@ class ControlPlane:
                                          confirmed_org=data.get('confirm_organization_id'))
             result = public_state(value)
             if operation == 'export':
-                result.update(receipt_sha256=value['receipt_sha256'], export_reference=row['operation_id'])
+                result.update(receipt_sha256=value['receipt_sha256'], export_reference=row['operation_id'],
+                              verified=value['verified'])
         except capacity.QuotaExceeded as error:
             self.journal.finish(row, 'rejected', error.code)
             return

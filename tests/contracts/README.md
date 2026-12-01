@@ -1,6 +1,6 @@
 # Independent contract checks
 
-[0.14.0-dev.beta1-organization.15](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15). The tests below cover a subset of the public interface. The [HTTP specification](../../contracts/openapi.json) describes the API in the organization preview.
+[0.14.0-dev.beta1-organization.18](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.18). The tests below cover a subset of the public interface. The [HTTP specification](../../contracts/openapi.json) describes the API in the organization preview.
 
 Scope: contract revision 0.5.0. Test dependencies are isolated in ignored `.deps/`; SDK runtime dependencies are unchanged. Run with Python 3.12+.
 

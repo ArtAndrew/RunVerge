@@ -1,8 +1,8 @@
 # RunVerge release profiles
 
-## Organization preview 0.14.0-dev.beta1-organization.15
+## Organization preview 0.14.0-dev.beta1-organization.18
 
-The [release](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15) includes prebuilt Linux AMD64 and ARM64 archives. Use test data and follow the [installation guide](ORGANIZATION-BUNDLE.md) for HTTPS, OIDC and local model setup. The end-to-end team workflow was checked on ARM64. The AMD64 archive was built and checked separately. For local output limits, see [Qwen settings](LOCAL-MODELS.md#change-the-response-limit-in-an-installed-team).
+The [release](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.18) includes prebuilt Linux AMD64 and ARM64 archives. For the local buyer and reviewer trial, follow [Compare two supplier offers](SUPPLIER-PILOT.md). Use test data and follow the [installation guide](ORGANIZATION-BUNDLE.md) for HTTPS, OIDC and local model setup. The end-to-end team workflow was checked on ARM64. The AMD64 archive was built and checked separately. For local output limits, see [Qwen settings](LOCAL-MODELS.md#change-the-response-limit-in-an-installed-team).
 
 ## Alpha.8 on Linux
 

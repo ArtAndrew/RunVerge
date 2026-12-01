@@ -89,6 +89,7 @@ export function TaskForm({ api, agents, source, pinnedVersion, onClose, onCreate
         }}>{t(example.label)}</button>)}</div>
         <small>{t('Учебные данные. Измените текст под свою задачу и проверьте результат. Выбор примера не запускает агента.')}</small>
       </fieldset>}
+      {agent?.output_format === 'supplier_comparison_v1' && <p className="muted">{t('Вставьте условия обоих поставщиков или выберите их текстовые файлы. Укажите количество, валюту и условия доставки, если они известны.')}</p>}
       <label className="field">{t("Что нужно сделать?")}<textarea ref={goalInput} value={goal} onChange={event => setGoal(event.target.value)} rows={5} placeholder={t("Опишите задачу и критерии готового результата…")} required disabled={busy || readingFiles} autoFocus /></label>
       <label className="field">{t('Вставить текст из файлов')}
         <input type="file" accept=".txt,.csv,.tsv,.md" multiple disabled={busy || readingFiles} onChange={async event => {
@@ -119,15 +120,16 @@ export function TaskForm({ api, agents, source, pinnedVersion, onClose, onCreate
   </Modal>
 }
 
-export function AgentForm({ api, firstAgent, onClose, onSaved }: { api: ApiClient; firstAgent: boolean; onClose: () => void; onSaved: (agent: Agent) => void }) {
-  const [name, setName] = useState(() => firstAgent ? t(sourceTextStarter.name) : '')
+export function AgentForm({ api, firstAgent, supplierPreset = false, onClose, onSaved }: { api: ApiClient; firstAgent: boolean; supplierPreset?: boolean; onClose: () => void; onSaved: (agent: Agent) => void }) {
+  const initialStarter = supplierPreset ? offerComparisonStarter : sourceTextStarter
+  const [name, setName] = useState(() => firstAgent ? t(initialStarter.name) : '')
   const [mode,setMode]=useState<'single'|'team'>('single')
   const [team,setTeam]=useState<TeamDefinition>({pattern:'sequence',members:[{id:'member-1',agent_id:'',agent_version:1},{id:'member-2',agent_id:'',agent_version:1}],join_policy:'all',max_depth:1,max_children:2,max_parallel:1})
-  const [instructions, setInstructions] = useState(() => firstAgent ? t(sourceTextStarter.instructions) : '')
-  const [appliedStarter, setAppliedStarter] = useState({starter: firstAgent ? sourceTextStarter.name : '', name, instructions})
+  const [instructions, setInstructions] = useState(() => firstAgent ? t(initialStarter.instructions) : '')
+  const [appliedStarter, setAppliedStarter] = useState({starter: firstAgent ? initialStarter.name : '', name, instructions})
   const blankText = name === '' && instructions === ''
   const canChooseStarter = blankText || (name === appliedStarter.name && instructions === appliedStarter.instructions)
-  const [comparisonFormat, setComparisonFormat] = useState(false)
+  const [comparisonFormat, setComparisonFormat] = useState(supplierPreset)
   function applyStarter(starter: typeof sourceTextStarter | typeof offerComparisonStarter) {
     const text = {starter: starter.name, name: t(starter.name), instructions: t(starter.instructions)}
     setComparisonFormat(starter === offerComparisonStarter)
@@ -160,7 +162,7 @@ export function AgentForm({ api, firstAgent, onClose, onSaved }: { api: ApiClien
   const selectedModel = models.find(item => item.model === model)
   const [tools, setTools] = useState<string[]>([])
   const [catalog,setCatalog]=useState<ToolInfo[]>([]),[toolCursor,setToolCursor]=useState<string|undefined>(),[toolError,setToolError]=useState<unknown>(null),[toolLoading,setToolLoading]=useState(false)
-  useEffect(()=>{const controller=new AbortController();setToolLoading(true);void api.tools(undefined,controller.signal).then(page=>{setCatalog(page.data.filter(tool=>tool.active));setToolCursor(page.next_cursor);setToolError(null)}).catch(cause=>{if(!controller.signal.aborted)setToolError(cause)}).finally(()=>setToolLoading(false));return()=>controller.abort()},[api])
+  useEffect(()=>{if(supplierPreset)return;const controller=new AbortController();setToolLoading(true);void api.tools(undefined,controller.signal).then(page=>{setCatalog(page.data.filter(tool=>tool.active));setToolCursor(page.next_cursor);setToolError(null)}).catch(cause=>{if(!controller.signal.aborted)setToolError(cause)}).finally(()=>setToolLoading(false));return()=>controller.abort()},[api,supplierPreset])
   async function loadTools(){setToolLoading(true);try{const page=await api.tools(toolCursor);setCatalog(current=>[...new Map([...current,...page.data.filter(tool=>tool.active)].map(item=>[item.id,item])).values()]);setToolCursor(page.next_cursor);setToolError(null)}catch(cause){setToolError(cause)}finally{setToolLoading(false)}}
   const [budget, setBudget] = useState('1.00')
   const [busy, setBusy] = useState(false)
@@ -182,6 +184,9 @@ export function AgentForm({ api, firstAgent, onClose, onSaved }: { api: ApiClien
     setError(null)
     try {
       if (!saved) {
+        if (supplierPreset && (mode !== 'single' || !model || model.startsWith('fixture:') || tools.length || !comparisonFormat)) {
+          throw new Error('Для сравнения выберите подключённую модель и формат сравнения предложений без инструментов.')
+        }
         if (!name.trim() || !instructions.trim() || (mode === 'single' && !model.trim())) throw new Error('Заполните название, инструкции и модель.')
         if (byteLength(name.trim()) > 120) throw new Error('Название слишком длинное: максимум 120 байт.')
         if (byteLength(instructions.trim()) > 32 * 1024) throw new Error('Инструкции слишком большие: максимум 32 КиБ.')
@@ -221,7 +226,7 @@ export function AgentForm({ api, firstAgent, onClose, onSaved }: { api: ApiClien
     : t("Сначала сохраните черновик, затем опубликуйте версию для запуска задач.")} onClose={onClose} busy={busy}>
     <form onSubmit={submit} className="modal-form">
       <ErrorNotice error={error} />
-      {mode === 'single' && canChooseStarter && <fieldset className="task-examples" disabled={busy}>
+      {!supplierPreset && mode === 'single' && canChooseStarter && <fieldset className="task-examples" disabled={busy}>
         <legend>{t('Начать с примера')}</legend>
         <div className="example-choices">
           {(blankText || appliedStarter.starter !== sourceTextStarter.name) &&
@@ -234,7 +239,7 @@ export function AgentForm({ api, firstAgent, onClose, onSaved }: { api: ApiClien
             </button>}
         </div>
       </fieldset>}
-      <label className="field">{t("Тип исполнителя")}<select aria-label={t("Тип исполнителя")} value={mode} onChange={event=>setMode(event.target.value as 'single'|'team')} disabled={busy}><option value="single">{t("Один агент")}</option><option value="team">{t("Команда агентов")}</option></select></label>
+      {!supplierPreset && <label className="field">{t("Тип исполнителя")}<select aria-label={t("Тип исполнителя")} value={mode} onChange={event=>setMode(event.target.value as 'single'|'team')} disabled={busy}><option value="single">{t("Один агент")}</option><option value="team">{t("Команда агентов")}</option></select></label>}
       {mode === 'team' && (isEmptyTeamDraft(name, instructions, team) || team.pattern === 'delegate_verify') && <div className="agent-starter">
         <strong>{t('Черновик → проверка → решение человека')}</strong>
         <p>{t('Выберите опубликованного агента для каждого этапа. Проверяющий получит исходную задачу и сохранённый черновик. Вы увидите оба результата и решите, что принять.')}</p>
@@ -245,7 +250,7 @@ export function AgentForm({ api, firstAgent, onClose, onSaved }: { api: ApiClien
       </div>}
       <label className="field">{t("Название")}<input value={name} onChange={event => setName(event.target.value)} placeholder={t("Например, редактор отчётов")} required disabled={busy} autoFocus /></label>
       <label className="field">{t("Инструкции")}<textarea value={instructions} onChange={event => setInstructions(event.target.value)} rows={5} placeholder={t("Опишите роль, порядок работы и требования к результату…")} required disabled={busy} /></label>
-      <div className="form-columns">{mode==='single'?<label className="field">{t("Модель")}<select aria-label={t("Модель")} value={model} onChange={event => { modelExplicitlySelected.current = true; setModel(event.target.value) }} required disabled={busy}><option value="" disabled>{t("Выберите модель")}</option><option value="fixture:echo">{t("Тестовый исполнитель · fixture:echo")}</option>{models.map(item => <option key={item.id} value={item.model}>{item.model} · v{item.version}</option>)}</select><small>{t("Доступные подключения задаёт администратор.")}</small></label>:<div className="field"><span>{t("Исполнение")}</span><strong>{t("Координатор команды")}</strong><small>{t("Модели вызывают выбранные участники.")}</small></div>}<label className="field">{t("Лимит задачи, USD")}<div className="currency-input"><span>$</span><input aria-label={t("Лимит задачи, USD")} inputMode="decimal" value={budget} onChange={event => setBudget(event.target.value)} required disabled={busy} /></div></label></div>
+      <div className="form-columns">{mode==='single'?<label className="field">{t("Модель")}<select aria-label={t("Модель")} value={model} onChange={event => { modelExplicitlySelected.current = true; setModel(event.target.value) }} required disabled={busy}><option value="" disabled>{t("Выберите модель")}</option>{!supplierPreset && <option value="fixture:echo">{t("Тестовый исполнитель · fixture:echo")}</option>}{models.map(item => <option key={item.id} value={item.model}>{item.model} · v{item.version}</option>)}</select><small>{t("Доступные подключения задаёт администратор.")}</small></label>:<div className="field"><span>{t("Исполнение")}</span><strong>{t("Координатор команды")}</strong><small>{t("Модели вызывают выбранные участники.")}</small></div>}<label className="field">{t("Лимит задачи, USD")}<div className="currency-input"><span>$</span><input aria-label={t("Лимит задачи, USD")} inputMode="decimal" value={budget} onChange={event => setBudget(event.target.value)} required disabled={busy} /></div></label></div>
       <ErrorNotice error={modelError} onRetry={() => void loadModels()} />
       {mode === 'single' && !modelLoading && !modelError && models.length === 0 && !modelCursor && <div className="notice notice-info"><div>
         <strong>{t('Для полезного ответа подключите модель')}</strong>
@@ -253,12 +258,12 @@ export function AgentForm({ api, firstAgent, onClose, onSaved }: { api: ApiClien
         <a href="https://github.com/ArtAndrew/RunVerge/blob/main/docs/LOCAL-MODELS.md" target="_blank" rel="noopener noreferrer">{t('Локальная модель')}</a>{' · '}<a href="https://github.com/ArtAndrew/RunVerge/blob/main/docs/OPENROUTER.md" target="_blank" rel="noopener noreferrer">OpenRouter</a>
       </div></div>}
       {modelCursor && <button type="button" className="button button-secondary" disabled={modelLoading} onClick={() => void loadModels()}>{t("Загрузить ещё модели")}</button>}
-      {mode==='single' && !model.startsWith('fixture:') && tools.length===0 &&
+      {!supplierPreset && mode==='single' && !model.startsWith('fixture:') && tools.length===0 &&
         <label className="acknowledgment"><input type="checkbox" checked={comparisonFormat} disabled={busy} onChange={event=>setComparisonFormat(event.target.checked)}/>{t('Сравнение предложений по полям: поставщик, расчёт, источник и вопросы')}</label>}
       {mode==='single' && selectedModel && <div className="muted"><p>{modelTariffLabel(selectedModel)}</p><details><summary>{t("Ограничения модели")}</summary><p>{modelResourceLabel(selectedModel)}</p><p>{selectedModel.bound_assumptions}</p></details><p>{t("Денежный бюджет также ограничивает платные инструменты и подзадачи. Число попыток и срок всей работы задаются отдельно при создании задачи.")}</p></div>}
       {mode==='single' && model.startsWith('fixture:') && <div className="notice notice-info"><p><strong>{t("Тестовый исполнитель.")}</strong> {t("Модели fixture проверяют платформу без обращения к LLM. Доступность других моделей зависит от настроек сервера.")}</p></div>}
       {mode==='team'&&<TeamFields api={api} value={team} onChange={setTeam} disabled={busy}/>}
-      {mode==='single'&&<fieldset className="field"><legend>{t("Инструменты")} <span className="optional">{t("необязательно · до 16")}</span></legend><ErrorNotice error={toolError} onRetry={()=>void loadTools()}/>{model.startsWith('fixture:')?<p className="muted">{t("Тестовый исполнитель не вызывает инструменты. Выберите подключённую модель для работы с ними.")}</p>:catalog.length?catalog.map(tool=><label className="acknowledgment" key={tool.id}><input type="checkbox" checked={tools.includes(tool.id)} onChange={event=>setTools(current=>event.target.checked?[...current,tool.id]:current.filter(id=>id!==tool.id))} disabled={busy||(!tools.includes(tool.id)&&tools.length>=16)}/><span><strong>{tool.name} · v{tool.version}</strong><small>{tool.description} {t("· до")} {money(tool.max_charge_microusd)} {t("за действие")}</small></span></label>):<p className="muted">{t("Зарегистрированных инструментов пока нет. Администратор может добавить подключение.")}</p>}{toolCursor&&<button type="button" className="button button-secondary" disabled={toolLoading||busy} onClick={()=>void loadTools()}>{t("Загрузить ещё инструменты")}</button>}<small>{t("Сервер закрепит точные версии и схемы. Модель предлагает действия; текущие права, согласование и бюджет проверяются отдельно.")}</small></fieldset>}
+      {!supplierPreset && mode==='single'&&<fieldset className="field"><legend>{t("Инструменты")} <span className="optional">{t("необязательно · до 16")}</span></legend><ErrorNotice error={toolError} onRetry={()=>void loadTools()}/>{model.startsWith('fixture:')?<p className="muted">{t("Тестовый исполнитель не вызывает инструменты. Выберите подключённую модель для работы с ними.")}</p>:catalog.length?catalog.map(tool=><label className="acknowledgment" key={tool.id}><input type="checkbox" checked={tools.includes(tool.id)} onChange={event=>setTools(current=>event.target.checked?[...current,tool.id]:current.filter(id=>id!==tool.id))} disabled={busy||(!tools.includes(tool.id)&&tools.length>=16)}/><span><strong>{tool.name} · v{tool.version}</strong><small>{tool.description} {t("· до")} {money(tool.max_charge_microusd)} {t("за действие")}</small></span></label>):<p className="muted">{t("Зарегистрированных инструментов пока нет. Администратор может добавить подключение.")}</p>}{toolCursor&&<button type="button" className="button button-secondary" disabled={toolLoading||busy} onClick={()=>void loadTools()}>{t("Загрузить ещё инструменты")}</button>}<small>{t("Сервер закрепит точные версии и схемы. Модель предлагает действия; текущие права, согласование и бюджет проверяются отдельно.")}</small></fieldset>}
       <div className="modal-footer">
         <button className="button button-secondary" type="button" onClick={onClose} disabled={busy}>{t("Закрыть")}</button>
         <button className={firstAgent ? 'button button-secondary' : 'button button-primary'} type="submit" value="draft" disabled={busy}>

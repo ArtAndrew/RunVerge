@@ -12,10 +12,11 @@ import {isReturnedDraft} from './materials'
 import {dateTime,money} from './format'
 import TeamResult from './TeamResult'
 import CopyText from './CopyText'
+import {reviewURL} from './agentHandoff'
 import CIReferenceCheck from './CIReferenceCheck'
 import {ErrorNotice,Icon,Modal,Status} from './ui'
 
-export default function ResultReview({identity,api,task,candidates,artifacts,decisions,children,loadError,onRefresh,onChanged,onOpenTask,onEditMaterial}:{identity:CurrentIdentity|null;api:ApiClient;task:Task;candidates:TaskCandidate[];artifacts:Artifact[];decisions:TaskDecision[];children:Task[];loadError:unknown;onRefresh:()=>void;onChanged:(task:Task)=>void;onOpenTask:(id:string)=>void;onEditMaterial:(snapshot:ReviewSnapshot)=>void}) {
+export default function ResultReview({canShare,identity,api,task,candidates,artifacts,decisions,children,loadError,onRefresh,onChanged,onOpenTask,onEditMaterial}:{canShare:boolean;identity:CurrentIdentity|null;api:ApiClient;task:Task;candidates:TaskCandidate[];artifacts:Artifact[];decisions:TaskDecision[];children:Task[];loadError:unknown;onRefresh:()=>void;onChanged:(task:Task)=>void;onOpenTask:(id:string)=>void;onEditMaterial:(snapshot:ReviewSnapshot)=>void}) {
   const [snapshot,setSnapshot]=useState<ReviewSnapshot|null>(null)
   const [basis,setBasis]=useState<ReviewSnapshot|null>(null)
   const [bindingError,setBindingError]=useState<unknown>(null)
@@ -106,7 +107,7 @@ export default function ResultReview({identity,api,task,candidates,artifacts,dec
       <ErrorNotice error={bindingError}/>
       {acceptance && snapshot && <AcceptedDownloads artifact={snapshot.artifact} decision={acceptance}/>}
       {task.status==='waiting_input'&&<ErrorNotice error={assignmentView?.error} onRetry={()=>reloadAssignment(n=>n+1)}/>}
-      {current&&!loadError&&task.status==='waiting_input'&&handoff&&<ReviewHandoff key={`${task.id}:${task.version}`} api={api} task={task} assignment={handoff} onChanged={onChanged} onRefresh={onRefresh}/>}
+      {current&&!loadError&&task.status==='waiting_input'&&handoff&&<ReviewHandoff canShare={canShare} key={`${task.id}:${task.version}`} api={api} task={task} assignment={handoff} onChanged={onChanged} onRefresh={onRefresh}/>}
       {bindingBusy&&!snapshot&&<p role="status">{t("Проверяем версию материала…")}</p>}
       {current&&snapshot&&<><p className="muted">{snapshot.artifact.name} · v{snapshot.artifact.version}{t(" · попытка ")}{task.attempt_count}</p><ModelOutputWarning artifact={snapshot.artifact}/><CopyText key={`${snapshot.artifact.id}:${snapshot.artifact.version}`} text={snapshot.artifact.content}/>{snapshot.candidate.source==='model_tools'?<div className="notice notice-info"><p>{t("Модель подготовила предложения инструментов. Откройте «Действия», чтобы проверить их и продолжить работу. Итоговый ответ появится после следующего шага модели.")}</p><details><summary>{t("Исходный пакет предложений")}</summary><ReviewDocument artifact={snapshot.artifact} goal={snapshot.task.goal} className="prose-output"/></details></div>:snapshot.candidate.source==='team'?<TeamResult artifact={snapshot.artifact} children={children} onOpenTask={onOpenTask} contentDigest={snapshot.candidate.content_digest}/>:<ReviewDocument artifact={snapshot.artifact} goal={snapshot.task.goal} className="prose-output"/>}{snapshot.candidate.source==='material'&&<><p className="aside-note">{t("Редактируемый итог · материал v")}{snapshot.candidate.material_version}{t(" · автор публикации ")}{snapshot.candidate.published_by}{!task.accepted_decision_id && t(". Текст предложен пользователем и требует отдельного решения.")}</p><BasisView basis={basis}/></>}
         {!native&&(!returned||canPublish)&&<button
@@ -143,7 +144,7 @@ export default function ResultReview({identity,api,task,candidates,artifacts,dec
   </div>
 }
 
-function ReviewHandoff({api,task,assignment,onChanged,onRefresh}:{api:ApiClient;task:Task;assignment:TaskReviewAssignment;onChanged:(task:Task)=>void;onRefresh:()=>void}){
+function ReviewHandoff({canShare,api,task,assignment,onChanged,onRefresh}:{canShare:boolean;api:ApiClient;task:Task;assignment:TaskReviewAssignment;onChanged:(task:Task)=>void;onRefresh:()=>void}){
   const [search,setSearch]=useState('')
   const [reviewer,setReviewer]=useState('')
   const [filtered,setFiltered]=useState<TaskReviewAssignment|null>(null)
@@ -181,7 +182,15 @@ function ReviewHandoff({api,task,assignment,onChanged,onRefresh}:{api:ApiClient;
       if(cause instanceof ApiError&&['conflict','forbidden','not_found'].includes(cause.code))onRefresh()
     }finally{if(!signal?.aborted)setBusy(false)}
   }
+  const url = canShare && assignment.reviewer_principal_id && assignment.candidate_id
+    ? reviewURL({organization:task.organization_id, task:task.id, candidate:assignment.candidate_id},window.location.href)
+    : null
   return <>
+    {url && <div className="review-share">
+      <CopyText text={url.href} label={t('Скопировать ссылку на этот черновик')} copied={t('Ссылка скопирована.')}
+        failed={t('Скопируйте адрес ссылки вручную.')}/>
+      <a href={url.href}>{t('Ссылка на черновик')}</a>
+    </div>}
     {assignment.reviewer_principal_id&&<p className="muted">{t('Проверяющий: {name}',{name:assignment.reviewer_display_name??assignment.reviewer_principal_id})}</p>}
     {assignment.can_assign&&<details>
       <summary>{t('Передать на проверку коллеге')}</summary>
