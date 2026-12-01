@@ -87,11 +87,14 @@ func (s *Store) ReviewTask(ctx context.Context, p domain.Principal, id, key stri
 		if candidate.Source == "model_tools" && in.Decision == "accept" {
 			return nil, domain.Err("invalid_transition", "Запросы инструментов не являются итоговым ответом задачи", 409)
 		}
-		var currentOp bool
-		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM operations WHERE organization_id=$1 AND id=$2 AND task_id=$3 AND run_id=$4 AND status='blocked')", p.OrganizationID, candidate.OperationID, id, task.CurrentRunID).Scan(&currentOp); e != nil {
+		if in.Decision == "accept" && candidate.Source == "model" && artifact.Provenance["output_format"] == domain.SupplierComparisonV1 && !domain.CompleteSupplierComparison(artifact.Content) {
+			return nil, domain.Err("invalid_transition", "Сравнение неполное. Верните его на доработку перед принятием", 409)
+		}
+		ready, manual, e := candidateReviewableTx(ctx, tx, task, candidate)
+		if e != nil {
 			return nil, e
 		}
-		if !currentOp {
+		if !ready {
 			return nil, domain.Err("conflict", "Попытка результата изменилась", 409)
 		}
 		subtree := subtreeIDs(tasks, id, true)
@@ -111,13 +114,6 @@ func (s *Store) ReviewTask(ctx context.Context, p domain.Principal, id, key stri
 		if e != nil {
 			return nil, e
 		}
-		// A native tool request can be rejected or returned for changes, but is
-		// never a final team result or an execution closure to inherit.
-		if candidate.Source != "model_tools" {
-			if e = finalizeTeamDecisionTx(ctx, tx, task, d); e != nil {
-				return nil, e
-			}
-		}
 		status, reason, result, opStatus, accepted := "failed", "", "", "failed", ""
 		if in.Decision == "accept" {
 			status, result, opStatus, accepted = "succeeded", artifact.Content, "succeeded", d.ID
@@ -125,11 +121,19 @@ func (s *Store) ReviewTask(ctx context.Context, p domain.Principal, id, key stri
 		if in.Decision == "request_changes" {
 			status, reason = "blocked", "candidate_changes_requested"
 		}
-		if _, e = tx.Exec(ctx, "UPDATE operations SET status=$3,lease_owner=NULL,lease_until=NULL WHERE organization_id=$1 AND id=$2", p.OrganizationID, candidate.OperationID, opStatus); e != nil {
-			return nil, e
-		}
-		if _, e = tx.Exec(ctx, "UPDATE runs SET status=$3 WHERE organization_id=$1 AND id=$2", p.OrganizationID, task.CurrentRunID, opStatus); e != nil {
-			return nil, e
+		if !manual {
+			// Native tool requests have no team result to inherit.
+			if candidate.Source != "model_tools" {
+				if e = finalizeTeamDecisionTx(ctx, tx, task, d); e != nil {
+					return nil, e
+				}
+			}
+			if _, e = tx.Exec(ctx, "UPDATE operations SET status=$3,lease_owner=NULL,lease_until=NULL WHERE organization_id=$1 AND id=$2", p.OrganizationID, candidate.OperationID, opStatus); e != nil {
+				return nil, e
+			}
+			if _, e = tx.Exec(ctx, "UPDATE runs SET status=$3 WHERE organization_id=$1 AND id=$2", p.OrganizationID, task.CurrentRunID, opStatus); e != nil {
+				return nil, e
+			}
 		}
 		task, e = scanTask(tx.QueryRow(ctx, "UPDATE tasks SET status=$3,waiting_reason=$4,result=$5,accepted_decision_id=NULLIF($6,''),version=version+1,updated_at=clock_timestamp() WHERE organization_id=$1 AND id=$2 RETURNING "+taskColumns, p.OrganizationID, id, status, reason, result, accepted))
 		if e != nil {

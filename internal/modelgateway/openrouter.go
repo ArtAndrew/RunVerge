@@ -10,6 +10,7 @@ import (
 	"agentplatform.local/platform/internal/domain"
 )
 
+const OpenRouterCredential = "PLATFORM_MODEL_KEY_OPENROUTER"
 const OpenRouterEndpoint = "https://openrouter.ai/api/v1/chat/completions"
 
 // These are trusted rate caps, not a provider invoice. Runtime derives them
@@ -21,6 +22,11 @@ type OpenRouterPrice struct {
 }
 
 var fixedRouterModel = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*(?::free)?$`)
+
+// The organization worker exposes this provider key only to its fixed provider endpoint.
+func ModelCredentialAllowed(c domain.ModelConnection) bool {
+	return c.CredentialEnvironment != OpenRouterCredential || c.Endpoint == OpenRouterEndpoint
+}
 
 func validateWireProfile(config Config) error {
 	switch config.WireProfile {

@@ -48,6 +48,20 @@ func TestIndependentMigrationRunnerRollsBackPartialUpgradeAndSerializesReplay(t 
 	if err = stage.Commit(ctx); err != nil {
 		t.Fatal(err)
 	}
+	const future = "migrations/999_independent_newer.sql"
+	if _, err = s.Pool.Exec(ctx, "INSERT INTO schema_migrations(name,sha256) VALUES($1,$2)", future, Hash([]byte(future))); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Migrate(ctx); !errors.Is(err, errMigrationHistory) {
+		t.Fatal("accepted a migration history from an incompatible version", err)
+	}
+	var changed bool
+	if err = s.Pool.QueryRow(ctx, "SELECT to_regclass('model_turns') IS NOT NULL").Scan(&changed); err != nil || changed {
+		t.Fatal("incompatible migration history altered the pre-existing schema", err)
+	}
+	if _, err = s.Pool.Exec(ctx, "DELETE FROM schema_migrations WHERE name=$1", future); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = s.Pool.Exec(ctx, "CREATE TABLE task_automation_grants(independent_fixture_marker integer NOT NULL)"); err != nil {
 		t.Fatal(err)
 	}

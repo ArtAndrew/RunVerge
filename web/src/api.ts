@@ -24,8 +24,8 @@ import type {
 } from '../../packages/typescript-sdk/src/types'
 // Forms currently submit the wire shape; the SDK's ergonomic mutation inputs
 // use camelCase. Derive these field types from the shared response definitions.
-type CreateTask = Pick<Task, 'goal' | 'agent_id' | 'budget_microusd'> & { max_runs?: number; execution_timeout_seconds?: number }
-type CreateAgent = Pick<Agent, 'name' | 'instructions' | 'model' | 'tools' | 'budget_microusd'> & { team?: TeamDefinition }
+type CreateTask = Pick<Task, 'goal' | 'agent_id' | 'budget_microusd'> & { agent_version?: number; max_runs?: number; execution_timeout_seconds?: number }
+type CreateAgent = Pick<Agent, 'name' | 'instructions' | 'model' | 'tools' | 'budget_microusd' | 'output_format'> & { team?: TeamDefinition }
 export type { CostReport, CurrentIdentity, Material, MaterialRevision, MaterialContent, Agent, Task, TaskEvent, Artifact, Page, CreateTask, CreateAgent, AvailableModel, TaskCandidate, TaskDecision, ReviewDecision, TaskReviewAssignment, TeamDefinition }
 export interface AssignTaskReviewer { expected_version: number; candidate_id: string; reviewer_principal_id: string }
 export interface ReviewTask { expected_version: number; candidate_id: string; artifact_id: string; artifact_version: number; content_digest: string; decision: ReviewDecision; reason?: string }
@@ -224,6 +224,17 @@ export class ApiClient {
   progressSignals(id:string,cursor?:string,signal?:AbortSignal){return this.list<ProgressSignal>(`/tasks/${encodeURIComponent(id)}/progress-signals?limit=20${cursor?`&cursor=${encodeURIComponent(cursor)}`:''}`,signal)}
   agents(cursor?: string, signal?: AbortSignal) {
     return this.list<Agent>(`/agents?limit=100${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`, signal)
+  }
+  async publishedAgentVersion(id: string, version: number, signal?: AbortSignal): Promise<Agent> {
+    const path = `/agents/${encodeURIComponent(id)}/versions/${version}`
+    const agent = (await this.request<Agent>(path, {signal})).data
+    if (!agent || agent.organization_id !== this.connection.organizationId || agent.id !== id || agent.version !== version ||
+        agent.published !== true || typeof agent.name !== 'string' || typeof agent.model !== 'string' ||
+        !Number.isSafeInteger(agent.budget_microusd) || agent.budget_microusd < 1 || agent.budget_microusd > 1_000_000_000_000 ||
+        (agent.team != null && !Array.isArray(agent.team.members))) {
+      throw new ApiError('Ответ API не соответствует контракту.', 'invalid_response')
+    }
+    return agent
   }
   async costs(id:string,signal?:AbortSignal){
     return (await this.request<CostReport>(`/tasks/${encodeURIComponent(id)}/costs?limit=1`,{signal})).data

@@ -129,6 +129,20 @@ func (s *loginTestStore) RevokeSession(_ context.Context, hash string) error {
 	delete(s.sessions, hash)
 	return nil
 }
+func (s *loginTestStore) RevokeProviderSession(_ context.Context, event identity.ProviderSessionLogout) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.unavailable {
+		return identity.ErrLoginStoreUnavailable
+	}
+	for key, session := range s.sessions {
+		if session.Issuer == event.Issuer && session.OIDCClientID == event.ClientID &&
+			session.OIDCSessionDigest == event.SessionDigest && (event.Subject == "" || session.Subject == event.Subject) {
+			delete(s.sessions, key)
+		}
+	}
+	return nil
+}
 
 type loginFixtureCode struct{ nonce, challenge, redirect string }
 type loginIssuer struct {
@@ -138,6 +152,7 @@ type loginIssuer struct {
 	codes                                                                   map[string]loginFixtureCode
 	redirectURI, secret, authMethod, tokenRedirect, tokenNonce, tokenIssuer string
 	tokenEndpoint, authEndpoint                                             string
+	sessionID                                                               string
 	tokenStatus                                                             int
 	tokenDelay, tokenBodyDelay                                              time.Duration
 	oversize, missingID                                                     bool
@@ -173,6 +188,7 @@ func (f *loginIssuer) serve(w http.ResponseWriter, r *http.Request) {
 			"authorization_endpoint": authEndpoint, "token_endpoint": tokenEndpoint,
 			"response_types_supported": []string{"code"}, "subject_types_supported": []string{"public"},
 			"id_token_signing_alg_values_supported": []string{"RS256"}, "code_challenge_methods_supported": []string{"S256"},
+			"backchannel_logout_supported": true, "backchannel_logout_session_supported": true,
 			"token_endpoint_auth_methods_supported": []string{method}, "authorization_response_iss_parameter_supported": true})
 	case "/keys":
 		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []jose.JSONWebKey{{Key: &f.key.PublicKey, KeyID: "login-fixture", Use: "sig", Algorithm: "RS256"}}})
@@ -196,6 +212,7 @@ func (f *loginIssuer) serve(w http.ResponseWriter, r *http.Request) {
 		f.tokenCalls.Add(1)
 		f.mu.Lock()
 		redirect, status, delay, bodyDelay, oversize, missingID, nonceOverride, issuerOverride, method, secret := f.tokenRedirect, f.tokenStatus, f.tokenDelay, f.tokenBodyDelay, f.oversize, f.missingID, f.tokenNonce, f.tokenIssuer, f.authMethod, f.secret
+		sessionID := f.sessionID
 		f.mu.Unlock()
 		if redirect != "" {
 			w.Header().Set("Location", redirect)
@@ -255,6 +272,9 @@ func (f *loginIssuer) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		now := time.Now().Unix()
 		claims := map[string]any{"iss": issuer, "sub": "stable-employee", "aud": fixtureClientID, "nonce": code.nonce, "iat": now - 1, "exp": now + 300, "email": "changed@example.test", "email_verified": true, "groups": []string{"owner"}}
+		if sessionID != "" {
+			claims["sid"] = sessionID
+		}
 		body, _ := json.Marshal(claims)
 		signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.RS256, Key: f.key}, (&jose.SignerOptions{}).WithHeader("kid", "login-fixture"))
 		if err != nil {

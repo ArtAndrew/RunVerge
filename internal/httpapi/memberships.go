@@ -15,7 +15,7 @@ func (s *Server) mountMemberships(mux *http.ServeMux) {
 		if !s.membershipQuery(w, r) {
 			return
 		}
-		v, e := s.Store.MembershipCapabilities(r.Context(), p)
+		v, e := s.Store.MembershipCapabilitiesWithLogin(r.Context(), p, s.loginPolicyRuntime())
 		if e != nil {
 			s.fail(w, r, e)
 			return
@@ -57,7 +57,7 @@ func (s *Server) mountMemberships(mux *http.ServeMux) {
 		if !s.decode(w, r, &in) {
 			return
 		}
-		v, e := s.Store.CreateMember(r.Context(), p, r.Header.Get("Idempotency-Key"), in)
+		v, e := s.Store.CreateMemberWithLogin(r.Context(), p, r.Header.Get("Idempotency-Key"), in, s.loginPolicyRuntime())
 		s.mutation(w, r, v, e, 201)
 	}))
 	mux.HandleFunc("POST /api/v1/members/{principal_id}/update", s.auth(func(w http.ResponseWriter, r *http.Request, p domain.Principal) {

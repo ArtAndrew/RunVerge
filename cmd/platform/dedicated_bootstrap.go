@@ -20,9 +20,10 @@ import (
 )
 
 type dedicatedBootstrapIntent struct {
-	Name   string `json:"name"`
-	Budget int64  `json:"budget_microusd"`
-	Seed   string `json:"seed"`
+	Name   string                          `json:"name"`
+	Budget int64                           `json:"budget_microusd"`
+	Seed   string                          `json:"seed"`
+	Owner  *storage.DedicatedOwnerIdentity `json:"owner,omitempty"`
 }
 
 func readBootstrapJSON(root *os.Root, name string, value any) error {
@@ -80,18 +81,29 @@ func runDedicatedBootstrap(ctx context.Context, store *storage.Store, args []str
 	path := flags.String("state-dir", "", "existing private installation state directory")
 	name := flags.String("name", "", "organization name")
 	budget := flags.Int64("budget-microusd", 100_000_000, "organization budget")
+	requireExisting := flags.Bool("require-existing", false, "verify an existing installation without creating a new identity")
+	issuer := flags.String("owner-issuer", "", "trusted OIDC issuer for the initial owner")
+	subject := flags.String("owner-subject", "", "stable subject of the initial OIDC owner")
 	if flags.Parse(args) != nil || flags.NArg() != 0 || !filepath.IsAbs(*path) ||
 		strings.TrimSpace(*name) == "" || len(*name) > 120 || !utf8.ValidString(*name) ||
-		strings.ContainsRune(*name, 0) || *budget <= 0 || *budget > domain.MaxMoney {
-		return errors.New("usage: platform bootstrap-dedicated --state-dir PRIVATE_DIRECTORY --name NAME [--budget-microusd LIMIT]")
+		strings.ContainsRune(*name, 0) || *budget <= 0 || *budget > domain.MaxMoney ||
+		((*issuer == "") != (*subject == "")) {
+		return errors.New("usage: platform bootstrap-dedicated --state-dir PRIVATE_DIRECTORY --name NAME [--budget-microusd LIMIT] [--owner-issuer HTTPS_URL --owner-subject SUBJECT]")
+	}
+	var owner *storage.DedicatedOwnerIdentity
+	if *issuer != "" {
+		owner = &storage.DedicatedOwnerIdentity{Issuer: *issuer, Subject: *subject}
+		if !owner.Valid() {
+			return errors.New("provide the trusted HTTPS issuer and stable subject of the initial owner")
+		}
 	}
 	invalid := errors.New("dedicated bootstrap requires a private directory and its original state files")
 	before, err := os.Lstat(*path)
 	if err != nil || !before.IsDir() || before.Mode().Perm()&0077 != 0 {
 		return invalid
 	}
-	owner, ok := before.Sys().(*syscall.Stat_t)
-	if !ok || owner.Uid != uint32(os.Geteuid()) {
+	directoryOwner, ok := before.Sys().(*syscall.Stat_t)
+	if !ok || directoryOwner.Uid != uint32(os.Geteuid()) {
 		return invalid
 	}
 	root, err := os.OpenRoot(*path)
@@ -118,6 +130,9 @@ func runDedicatedBootstrap(ctx context.Context, store *storage.Store, args []str
 		return invalid
 	}
 	credentialsExist := credentialsErr == nil
+	if *requireExisting && !credentialsExist {
+		return invalid
+	}
 	_, intentErr := root.Lstat(intentName)
 	var intent dedicatedBootstrapIntent
 	var seed [32]byte
@@ -126,7 +141,7 @@ func runDedicatedBootstrap(ctx context.Context, store *storage.Store, args []str
 		if _, err = rand.Read(seed[:]); err != nil {
 			return errors.New("cannot generate dedicated bootstrap seed")
 		}
-		intent = dedicatedBootstrapIntent{Name: *name, Budget: *budget, Seed: hex.EncodeToString(seed[:])}
+		intent = dedicatedBootstrapIntent{Name: *name, Budget: *budget, Seed: hex.EncodeToString(seed[:]), Owner: owner}
 		if err = publishBootstrapJSON(root, directory, intentName, intent); err != nil {
 			return invalid
 		}
@@ -141,10 +156,16 @@ func runDedicatedBootstrap(ctx context.Context, store *storage.Store, args []str
 	default:
 		return invalid
 	}
-	if intent.Name != *name || intent.Budget != *budget {
+	if intent.Name != *name || intent.Budget != *budget ||
+		((intent.Owner == nil) != (owner == nil)) || (owner != nil && *owner != *intent.Owner) {
 		return errors.New("dedicated bootstrap request differs from the saved intent")
 	}
-	credentials, err := store.BootstrapDedicated(ctx, *name, *budget, seed, credentialsExist)
+	var credentials storage.Bootstrap
+	if owner == nil {
+		credentials, err = store.BootstrapDedicated(ctx, *name, *budget, seed, credentialsExist)
+	} else {
+		credentials, err = store.BootstrapDedicatedSSO(ctx, *name, *budget, seed, credentialsExist, *owner)
+	}
 	if err != nil {
 		return errors.New("dedicated bootstrap could not confirm the original installation")
 	}

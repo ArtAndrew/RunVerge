@@ -49,6 +49,15 @@ const artifact = {id: 'ci-draft-artifact', organization_id: org, task_id: 'draft
 const otherTask = {...task('other-draft', 'Review the other workspace', 'waiting_input', 'model_candidate_pending'), organization_id: otherOrg}
 const candidate = {id: 'ci-draft-candidate', organization_id: org, task_id: 'draft', run_id: 'ci-draft-run', source: 'model',
   artifact_id: artifact.id, artifact_version: artifact.version, content_digest: createHash('sha256').update(draftText).digest('hex')}
+const noLogRun = 'https://github.com/octo-org/sample/actions/runs/102/attempts/2'
+const noLogGoal = ['Review the failed run without the archive', `Run URL: ${noLogRun}`, 'Workflow ID: 20', 'Branch: main',
+  'Commit: 0123456789abcdef0123456789abcdef01234567', 'Conclusion: failure', 'Repository ID: 10',
+  'Log evidence: unavailable'].join('\n')
+const noLogTask = {...task('tsk_ci_' + 'a'.repeat(64), noLogGoal, 'waiting_input', 'model_candidate_pending'),
+  candidate_id: 'no-log-candidate', current_run_id: 'no-log-run', attempt_count: 1, max_runs: 1, execution_deadline: now}
+const noLogArtifact = {...artifact, id: 'no-log-artifact', task_id: noLogTask.id, content: 'Check the original run for the cause.'}
+const noLogCandidate = {...candidate, id: noLogTask.candidate_id, task_id: noLogTask.id, run_id: noLogTask.current_run_id,
+  artifact_id: noLogArtifact.id, content_digest: createHash('sha256').update(noLogArtifact.content).digest('hex')}
 const headers = {'X-Platform-API-Version': API_VERSION}
 const unexpected = [], detailReads = [], mutations = []
 const attentionReads = []
@@ -92,7 +101,7 @@ try {
         if (!supportsAttention) return send([tasks[3]])
         assert.ok(cursor === null || cursor === nextCursor)
         const json = cursor === nextCursor ? {data: resolvedBudget ? [] : [tasks[3]]} :
-          {data: tasks.slice(0, 3), ...(resolvedBudget ? {} : {next_cursor: nextCursor})}
+          {data: [...tasks.slice(0, 3), noLogTask], ...(resolvedBudget ? {} : {next_cursor: nextCursor})}
         return route.fulfill({headers, json: {...json, task_view: 'attention'}})
       }
       assert.equal(cursor, null, 'ordinary task pages are not scanned for decisions')
@@ -100,7 +109,7 @@ try {
     }
     if (['/api/v1/agents', '/api/v1/tools'].includes(routePath)) return send([])
     const [, id, suffix] = /^\/api\/v1\/tasks\/([^/]+)(?:\/([^/]+))?$/.exec(routePath) ?? []
-    const selected = tasks.find(item => item.id === id)
+    const selected = id === noLogTask.id ? noLogTask : tasks.find(item => item.id === id)
     if (selected) {
       detailReads.push(routePath)
       const window = {after_sequence: '0', through_sequence: '0', version: 1}
@@ -111,8 +120,14 @@ try {
       }
       if (!suffix) return send(selected)
       if (suffix === 'costs') return send({entries: [], unknown_reservation_count: '0'})
+      if (suffix === 'review-assignment' && selected.candidate_id) return send({
+        candidate_id: selected.candidate_id, task_version: selected.version, can_assign: false,
+        can_review: false, reviewers: [], more_reviewers: false,
+      })
       if (id === 'draft' && suffix === 'artifacts') return send([artifact])
       if (id === 'draft' && suffix === 'candidates') return send([candidate])
+      if (id === noLogTask.id && suffix === 'artifacts') return send([noLogArtifact])
+      if (id === noLogTask.id && suffix === 'candidates') return send([noLogCandidate])
       if (['artifacts', 'candidates', 'decisions', 'children', 'tool-executions'].includes(suffix)) return send([])
     }
     unexpected.push(routePath)
@@ -128,13 +143,23 @@ try {
   await page.getByRole('button', {name: 'Нужно внимание', exact: true}).click()
   const queue = page.getByRole('list', {name: 'Нужно внимание'})
   await queue.getByRole('heading', {name: 'Inspect failed CI run'}).waitFor()
-  assert.equal(await queue.getByRole('listitem').count(), 3)
+  assert.equal(await queue.getByRole('listitem').count(), 4)
   await page.getByRole('button', {name: 'Загрузить ещё', exact: true}).click()
   await queue.getByRole('heading', {name: 'Check remaining funds'}).waitFor()
-  assert.equal(await queue.getByRole('listitem').count(), 4)
+  const paginatedAttentionItems = await queue.getByRole('listitem').count()
+  assert.equal(paginatedAttentionItems, 5)
   assert.ok(attentionReads.includes(nextCursor))
   assert.equal(detailReads.length, 0, 'listing should use task summaries only')
   await queue.getByText('Повторная отправка остановлена.', {exact: false}).waitFor()
+  const noLogCard = queue.getByRole('listitem').filter({has: page.getByRole('heading', {name: 'octo-org/sample · #102'})})
+  await noLogCard.getByText('Попытка 2', {exact: true}).waitFor()
+  await noLogCard.getByText('Журнал CI недоступен. Причина сбоя не подтверждена.', {exact: false}).waitFor()
+  assert.equal(await noLogCard.getByRole('link', {name: 'Открыть запуск в GitHub'}).getAttribute('href'), noLogRun)
+  await noLogCard.getByRole('button', {name: /octo-org\/sample/}).click()
+  const unavailableCheck = page.getByRole('region', {name: 'Ссылки на журнал CI'})
+  await unavailableCheck.getByText('Журнал CI недоступен. Причина сбоя не подтверждена.', {exact: true}).waitFor()
+  assert.equal(await unavailableCheck.getByRole('link').getAttribute('href'), noLogRun)
+  await page.getByRole('button', {name: 'Нужно внимание', exact: true}).click()
   for (const [goal, tab] of [['Confirm destination', 'Действия'], ['Inspect failed CI run', 'Результат'], ['Check remaining funds', 'Ход работы']]) {
     await queue.getByRole('button', {name: new RegExp(goal)}).click()
     await page.getByRole('tab', {name: tab, exact: false, selected: true}).waitFor()
@@ -152,16 +177,19 @@ try {
   await page.getByLabel('Interface language').selectOption('en')
   const englishQueue = page.getByRole('list', {name: 'Needs attention'})
   await englishQueue.getByText('Resending is blocked.', {exact: false}).waitFor()
+  await englishQueue.getByText('CI log unavailable. The cause of the failure is unconfirmed.', {exact: false}).waitFor()
   resolvedBudget = true
   await page.getByRole('button', {name: 'Refresh list', exact: true}).click()
   await englishQueue.getByRole('heading', {name: 'Check remaining funds'}).waitFor({state: 'detached'})
-  assert.equal(await englishQueue.getByRole('listitem').count(), 3)
+  assert.equal(await englishQueue.getByRole('listitem').count(), 4)
   supportsAttention = false
   await page.getByRole('button', {name: 'Refresh list', exact: true}).click()
   await page.getByText('The server did not confirm support for the decision queue. Check your RunVerge version.', {exact: true}).waitFor()
   assert.equal(await englishQueue.count(), 0, 'an unmarked response must not display an incomplete decision queue')
+  const retryQueue = page.getByRole('button', {name: 'Retry', exact: true})
+  await retryQueue.waitFor()
   supportsAttention = true
-  await page.getByRole('button', {name: 'Retry', exact: true}).click()
+  await retryQueue.click()
   await englishQueue.getByText('Resending is blocked.', {exact: false}).waitFor()
   const held = {started: Promise.withResolvers(), release: Promise.withResolvers(), sent: Promise.withResolvers()}
   holdOldQueue = held
@@ -183,7 +211,10 @@ try {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'mobile overflow')
   assert.deepEqual(mutations, [])
   assert.deepEqual(unexpected, [])
-  console.log(JSON.stringify({passed: true, paginated_attention_items: 4, resolved_task_removed: true, old_server_fails_closed: true, delayed_previous_connection_ignored: true, initial_detail_reads: 0, mutations: 0, mobile_width: 390, languages: ['ru', 'en']}))
+  console.log(JSON.stringify({passed: true, paginated_attention_items: paginatedAttentionItems,
+    missing_ci_archive_warning: true, exact_ci_attempt_link: true, resolved_task_removed: true,
+    old_server_fails_closed: true, delayed_previous_connection_ignored: true, initial_detail_reads: 0,
+    mutations: 0, mobile_width: 390, languages: ['ru', 'en']}))
 } finally {
   await browser?.close()
   server.closeAllConnections()

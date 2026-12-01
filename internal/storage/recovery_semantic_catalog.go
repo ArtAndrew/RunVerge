@@ -16,7 +16,7 @@ import (
 
 var ErrRecoverySemanticCatalog = errors.New("unsupported recovery semantic catalogue")
 
-const recoverySemanticCatalogSHA256 = recoverySQL031Catalog
+const recoverySemanticCatalogSHA256 = recoverySQL035Catalog
 const recoverySemanticNamespace = "__runverge_recovery_target__"
 const recoverySemanticMaxRecord = 256 << 10
 const recoverySemanticMaxBytes = 8 << 20
@@ -147,12 +147,25 @@ type RecoverySemanticFunction struct {
 // Both functions inspect only a caller-owned transaction and fixed target schema.
 // Callers must rollback on any error; neither function runs migration/archive SQL.
 func validateRecoverySemanticCatalog(ctx context.Context, tx pgx.Tx, schema string) (RecoverySemanticCatalog, error) {
-	catalog, err := readRecoverySemanticCatalog(ctx, tx, schema)
+	catalog, err := validateRecoverySemanticCatalogDigest(ctx, tx, schema, EmbeddedSchemaSHA256(), recoverySnapshotInventorySHA256, recoverySemanticCatalogSHA256)
+	if err != nil {
+		return RecoverySemanticCatalog{}, err
+	}
+	if err = verifyRecoverySchemaTx(ctx, tx, schema); err != nil {
+		return RecoverySemanticCatalog{}, recoverySnapshotError(ctx, ErrRecoverySemanticCatalog)
+	}
+	return catalog, nil
+}
+
+// A drained source caller verifies the exact migration rows in its snapshot
+// before using a compiled schema and catalogue pair here.
+func validateRecoverySemanticCatalogDigest(ctx context.Context, tx pgx.Tx, schema, schemaSHA, inventorySHA, catalogSHA string) (RecoverySemanticCatalog, error) {
+	catalog, err := readRecoverySemanticCatalogProfile(ctx, tx, schema, inventorySHA, schemaSHA)
 	if err != nil {
 		return RecoverySemanticCatalog{}, err
 	}
 	raw, err := json.Marshal(catalog)
-	if err != nil || len(raw) > recoverySemanticMaxBytes || Hash(raw) != recoverySemanticCatalogSHA256 {
+	if err != nil || len(raw) > recoverySemanticMaxBytes || Hash(raw) != catalogSHA {
 		return RecoverySemanticCatalog{}, ErrRecoverySemanticCatalog
 	}
 	// Recovery receipts/fences are operator metadata. A relation-shape pin alone
@@ -168,9 +181,6 @@ func validateRecoverySemanticCatalog(ctx context.Context, tx pgx.Tx, schema stri
  FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
  WHERE n.nspname=$1 AND c.relname IN('recovery_import_receipts','recovery_historical_rows','recovery_evidence_batches','recovery_evidence_chunks','recovery_evidence_changes','recovery_accounting_batches','recovery_accounting_mutations','recovery_accounting_applied','recovery_usage_observations','recovery_lineage_imports','recovery_lineage_chunks','recovery_work_admissions','recovery_finance_statements','recovery_oidc_rebindings')`, schema).Scan(&privateMetadata)
 	if err != nil || !privateMetadata {
-		return RecoverySemanticCatalog{}, recoverySnapshotError(ctx, ErrRecoverySemanticCatalog)
-	}
-	if err = verifyRecoverySchemaTx(ctx, tx, schema); err != nil {
 		return RecoverySemanticCatalog{}, recoverySnapshotError(ctx, ErrRecoverySemanticCatalog)
 	}
 	return catalog, nil

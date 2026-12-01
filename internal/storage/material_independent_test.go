@@ -335,6 +335,106 @@ func TestIndependentMaterialPublicationRechecksPermissionOnReplay(t *testing.T) 
 	code(t, e, "forbidden")
 }
 
+func TestIndependentReturnedMaterialKeepsReviewerAndClosedExecution(t *testing.T) {
+	f := independentCollaborationSetup(t)
+	ctx := context.Background()
+	original := f.candidate
+	reviewer := independentCollaborationActor(t, f.s, f.p.OrganizationID, "member")
+	if _, err := f.s.AssignTaskReviewer(ctx, f.p, f.task.ID, domain.NewID("key"), domain.AssignTaskReviewer{
+		ExpectedVersion: f.current.Version, CandidateID: original.ID, ReviewerPrincipalID: reviewer.ID,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.refresh(t)
+	firstReview := f.review("request_changes")
+	if _, err := f.s.ReviewTask(ctx, reviewer, f.task.ID, domain.NewID("key"), firstReview); err != nil {
+		t.Fatal(err)
+	}
+	f.refresh(t)
+	returnedVersion := f.current.Version
+	if f.current.Status != "blocked" || f.current.WaitingReason != "candidate_changes_requested" {
+		t.Fatal("the colleague's return did not pause the task")
+	}
+	execution := func() string {
+		t.Helper()
+		var snapshot []byte
+		err := f.s.Pool.QueryRow(ctx, `SELECT jsonb_build_object(
+ 'runs',(SELECT jsonb_agg(to_jsonb(r) ORDER BY r.id) FROM runs r WHERE organization_id=$1 AND task_id=$2),
+ 'operations',(SELECT jsonb_agg(to_jsonb(o) ORDER BY o.id) FROM operations o WHERE organization_id=$1 AND task_id=$2))`,
+			f.p.OrganizationID, f.task.ID).Scan(&snapshot)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(snapshot)
+	}
+	closed, costs := execution(), f.money(t)
+	m := independentMaterialCreate(t, f.s, f.p, f.task.ID, "Revised without a new model run", original.ID)
+	key := domain.NewID("key")
+	in := domain.PublishMaterial{ExpectedTaskVersion: returnedVersion, ExpectedMaterialVersion: m.HeadVersion,
+		ContentDigest: m.HeadContentDigest, ParentCandidateID: original.ID}
+	submitted, err := f.s.PublishMaterial(ctx, f.p, f.task.ID, m.ID, key, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay, err := f.s.PublishMaterial(ctx, f.p, f.task.ID, m.ID, key, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var savedTask, replayedTask domain.Task
+	if json.Unmarshal(submitted, &savedTask) != nil || json.Unmarshal(replay, &replayedTask) != nil {
+		t.Fatal("the submission receipt could not be read")
+	}
+	independentMaterialAssertSameTask(t, savedTask, replayedTask)
+	f.refresh(t)
+	correction := f.candidate
+	if f.current.Status != "waiting_input" || f.current.AttemptCount != 1 || correction.ParentCandidateID != original.ID {
+		t.Fatal("manual resubmission did not preserve the attempt and original result")
+	}
+	m = independentMaterialRevise(t, f.s, f.p, f.task.ID, m, "The exact text checked by the colleague")
+	independentMaterialPublish(t, f, m)
+	f.refresh(t)
+	if f.candidate.ParentCandidateID != correction.ID || f.candidate.ReviewBasisCandidateID != original.ID {
+		t.Fatal("the replacement lost the original returned result")
+	}
+	view, err := f.s.TaskReviewAssignment(ctx, reviewer, f.task.ID, "")
+	if err != nil || !view.CanReview || view.ReviewerPrincipalID != reviewer.ID || view.CandidateID != f.candidate.ID {
+		t.Fatal("the replacement lost the named reviewer", err)
+	}
+	request := f.review("accept")
+	_, err = f.s.ReviewTask(ctx, f.p, f.task.ID, domain.NewID("key"), request)
+	code(t, err, "forbidden")
+	_, err = f.s.ReviewTask(ctx, reviewer, f.task.ID, domain.NewID("key"), firstReview)
+	code(t, err, "conflict")
+	if _, err = f.s.ReviewTask(ctx, reviewer, f.task.ID, domain.NewID("key"), request); err != nil {
+		t.Fatal(err)
+	}
+	f.refresh(t)
+	decisions, _, err := f.s.Decisions(ctx, f.p, f.task.ID, "", 100)
+	if err != nil || len(decisions) != 2 || decisions[0].CandidateID != f.candidate.ID || decisions[0].Decision != "accept" ||
+		decisions[0].PrincipalID != reviewer.ID || decisions[1].CandidateID != original.ID ||
+		decisions[1].Decision != "request_changes" || decisions[1].Reason != firstReview.Reason {
+		t.Fatal("the exact return and acceptance were not both retained", err)
+	}
+	if f.current.Status != "succeeded" || f.current.Result != "The exact text checked by the colleague" ||
+		f.current.AcceptedDecisionID != decisions[0].ID || execution() != closed || f.money(t) != costs || f.calls.Load() != 1 {
+		t.Fatal("accepting the edit changed execution or financial history, or saved a different result")
+	}
+	tx, err := f.s.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	if err = validateRecoveryExecutionHistory(ctx, tx, f.s.runtimeSchema); err != nil {
+		t.Fatal("recovery rejected the returned and accepted history", err)
+	}
+	if _, err = tx.Exec(ctx, "UPDATE operations SET status='succeeded' WHERE organization_id=$1 AND id=$2", f.p.OrganizationID, original.OperationID); err != nil {
+		t.Fatal(err)
+	}
+	if err = validateRecoveryExecutionHistory(ctx, tx, f.s.runtimeSchema); !errors.Is(err, ErrRecoveryExecutionHistory) {
+		t.Fatal("recovery accepted a manually corrected result with a different operation status", err)
+	}
+}
+
 func TestIndependentMaterialConcurrentPublicationAndRollback(t *testing.T) {
 	f := independentCollaborationSetup(t)
 	ctx := context.Background()

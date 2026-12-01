@@ -59,3 +59,13 @@ test('does not infer CI mode for ordinary tasks or present an ambiguous log as c
   assert.equal(checkCIReferences(goal + `Run URL: ${url}`, `${url}#L20`).status, 'unavailable')
   assert.equal(checkCIReferences(goal.replace(url, 'https://user:secret@ci.example.invalid/runs/4101'), `${url}#L20`).status, 'unavailable')
 })
+
+test('identifies a verified GitHub attempt without a usable archive', () => {
+  const source = 'https://github.com/octo-org/sample/actions/runs/102/attempts/1'
+  const metadata = ['Inspect the CI failure', `Run URL: ${source}`, 'Workflow ID: 20', 'Branch: main',
+    'Commit: 0123456789abcdef0123456789abcdef01234567', 'Conclusion: failure', 'Repository ID: 10',
+    'Log evidence: unavailable'].join('\n')
+  assert.deepEqual(checkCIReferences(metadata, 'Check the run.'), {status: 'archive_unavailable', source})
+  assert.equal(checkCIReferences(metadata.replace('github.com', 'github.com.example.invalid'), '').status, 'unavailable')
+  assert.equal(checkCIReferences(metadata.replace('Log evidence: unavailable', 'No log'), '').status, 'unavailable')
+})

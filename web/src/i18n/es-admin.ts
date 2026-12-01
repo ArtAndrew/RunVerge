@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: Elastic-2.0
 export const esAdmin: Record<string, string> = {
+  "Укажите имя, роль и способ входа нового участника.": "Indica el nombre, el rol y el método de inicio de sesión del nuevo miembro.",
+  "Способ входа": "Método de inicio de sesión",
+  "Корпоративная учётная запись": "Cuenta corporativa",
+  "Настроить вход позже": "Configurar el acceso más tarde",
+  "Идентификатор корпоративной учётной записи": "Identificador de la cuenta corporativa",
+  "Возьмите постоянный идентификатор пользователя у администратора входа. В стандартной настройке Keycloak это ID в карточке пользователя.": "Pide al administrador de identidades el identificador permanente del usuario. En una configuración estándar de Keycloak, es el ID de su ficha de usuario.",
+  "Проверьте идентификатор корпоративной учётной записи.": "Revisa el identificador de la cuenta corporativa.",
+  "Настройки корпоративного входа изменились. Откройте форму заново.": "Ha cambiado la configuración del acceso corporativo. Vuelve a abrir el formulario.",
+  "Участник «{p0}» добавлен. Теперь он может войти через корпоративную учётную запись.": "Se ha añadido a {p0}. Ya puede iniciar sesión con su cuenta corporativa.",
   "Участник добавлен": "Miembro añadido",
   "Доступ изменён": "Acceso cambiado",
   "Прежние входы отозваны": "Inicios de sesión anteriores revocados",

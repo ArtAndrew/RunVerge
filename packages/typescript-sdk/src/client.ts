@@ -534,6 +534,7 @@ export class Client {
     return taskFacts(object<Record<string, unknown>>(await this.#request("POST", "/tasks", options, {
       goal: nonempty(input.goal, "goal"),
       agent_id: nonempty(input.agentId, "agentId"),
+      ...(input.agentVersion === undefined ? {} : { agent_version: integer(input.agentVersion, "agentVersion", 1, 2_147_483_647) }),
       budget_microusd: integer(input.budgetMicrousd, "budgetMicrousd", 1, 1_000_000_000_000),
       ...(input.maxRuns === undefined ? {} : { max_runs: integer(input.maxRuns, "maxRuns", 1, 10) }),
       ...(input.executionTimeoutSeconds === undefined ? {} : { execution_timeout_seconds: integer(input.executionTimeoutSeconds, "executionTimeoutSeconds", 1, 2_592_000) }),
@@ -615,6 +616,16 @@ export class Client {
     return page<Agent>(await this.#request("GET", "/agents", options, undefined, this.#listQuery(options)));
   }
 
+  async publishedAgentVersion(agentId: string, version: number, options: RequestOptions = {}): Promise<Agent> {
+    const id = identifier(agentId, "agentId");
+    integer(version, "version", 1, 2_147_483_647);
+    const agent = object<Agent>(await this.#request("GET", `/agents/${id}/versions/${version}`, options));
+    if (agent.organization_id !== this.organizationId || agent.id !== agentId || agent.version !== version || agent.published !== true) {
+      throw new ProtocolError("The response does not match the requested published agent version");
+    }
+    return agent;
+  }
+
   /** Available organization model profiles; no credentials or endpoint secrets. */
   async models(options: ListOptions = {}): Promise<Page<AvailableModel>> {
     const result = page<AvailableModel>(await this.#request("GET", "/models", options, undefined, this.#listQuery(options)));
@@ -627,6 +638,7 @@ export class Client {
       name: nonempty(input.name, "name"),
       instructions: nonempty(input.instructions, "instructions"),
     };
+    if (input.outputFormat !== undefined) definition.output_format = input.outputFormat;
     if (input.model !== undefined) definition.model = nonempty(input.model, "model");
     if (input.tools !== undefined) {
       if (!Array.isArray(input.tools) || !input.tools.every(tool => typeof tool === "string")) {

@@ -25,11 +25,13 @@ import (
 )
 
 const githubCIArchiveLimit = 4 << 20
+const githubCIStepStart = "##[group]Run "
 
 var (
-	errGitHubCIEvidence = errors.New("GitHub CI evidence unavailable")
-	ciArchiveHost       = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}\.(blob\.core\.windows\.net|actions\.githubusercontent\.com)$`)
-	ciCredentialLine    = regexp.MustCompile(`(?i)github_pat_|gh[pousr]_|sk-or-v1-|authorization:|bearer[ \t]|[?&](?:sig|token|key)=|(?:password|secret|token|api[_-]?key)[ \t]*[:=]`)
+	errGitHubCIEvidence           = errors.New("GitHub CI evidence unavailable")
+	errGitHubCIArchiveUnavailable = errors.New("verified GitHub CI run has no usable log archive")
+	ciArchiveHost                 = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}\.(blob\.core\.windows\.net|actions\.githubusercontent\.com)$`)
+	ciCredentialLine              = regexp.MustCompile(`(?i)github_pat_|gh[pousr]_|sk-or-v1-|authorization:|bearer[ \t]|[?&](?:sig|token|key)=|(?:password|secret|token|api[_-]?key)[ \t]*[:=]`)
 )
 
 func githubCIEvidenceClient(transport http.RoundTripper) *http.Client {
@@ -84,11 +86,18 @@ func loadGitHubCIEvidence(ctx context.Context, client *http.Client, cfg GitHubCI
 		found.Event != event.Run.Event || found.Status != "completed" || found.Conclusion != event.Run.Conclusion {
 		return "", errGitHubCIEvidence
 	}
+	// Only a run already verified by GitHub can fall back to metadata.
 	redirect, err := getGitHubCI(ctx, client, base+"/logs", cfg.ActionsReadToken)
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", errGitHubCIArchiveUnavailable
+		}
 		return "", err
 	}
 	redirect.Body.Close()
+	if githubCIArchiveMissing(redirect.StatusCode) {
+		return "", errGitHubCIArchiveUnavailable
+	}
 	locations := redirect.Header.Values("Location")
 	if redirect.StatusCode != http.StatusFound || len(locations) != 1 {
 		return "", errGitHubCIEvidence
@@ -102,13 +111,33 @@ func loadGitHubCIEvidence(ctx context.Context, client *http.Client, cfg GitHubCI
 	// temporary access material and must never enter a task, log or error.
 	archive, err := getGitHubCI(ctx, client, target.String(), "")
 	if err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return "", errGitHubCIArchiveUnavailable
+		}
 		return "", err
+	}
+	if archive.StatusCode == http.StatusForbidden || githubCIArchiveMissing(archive.StatusCode) {
+		archive.Body.Close()
+		return "", errGitHubCIArchiveUnavailable
+	}
+	if archive.StatusCode != http.StatusOK {
+		archive.Body.Close()
+		return "", errGitHubCIEvidence
 	}
 	raw, err = readGitHubCIBody(archive, githubCIArchiveLimit)
 	if err != nil {
-		return "", err
+		return "", errGitHubCIArchiveUnavailable
 	}
-	return githubCIExcerpt(raw, cfg.ActionsReadToken, cfg.ServiceToken, cfg.WebhookSecret)
+	excerpt, err := githubCIExcerpt(raw, cfg.ActionsReadToken, cfg.ServiceToken, cfg.WebhookSecret)
+	if err != nil {
+		return "", errGitHubCIArchiveUnavailable
+	}
+	return excerpt, nil
+}
+
+func githubCIArchiveMissing(status int) bool {
+	return status == http.StatusNotFound || status == http.StatusGone || status == http.StatusTooManyRequests ||
+		(status >= http.StatusInternalServerError && status < 600)
 }
 
 func getGitHubCI(ctx context.Context, client *http.Client, endpoint, token string) (*http.Response, error) {
@@ -175,44 +204,67 @@ func githubCIExcerpt(raw []byte, secrets ...string) (string, error) {
 }
 
 func formatGitHubCIExcerpt(body []byte, marker int, secrets []string) string {
-	start := bytes.LastIndexByte(body[:marker], '\n') + 1
+	errorStart := bytes.LastIndexByte(body[:marker], '\n') + 1
+	start := errorStart
 	lineCount := 5
 	for before := 0; before < 3 && start > 0; before++ {
 		start = bytes.LastIndexByte(body[:start-1], '\n') + 1
 		lineCount++
 	}
 	number := bytes.Count(body[:start], []byte{'\n'}) + 1
+	errorNumber := number + lineCount - 5
 	rest := body[start:]
 	var out strings.Builder
 	fmt.Fprintf(&out, "\nLog file SHA-256: %x", sha256.Sum256(body))
 	out.WriteString("\nLog excerpt (line numbers are local to this evidence):")
+	if !bytes.Contains(body[start:errorStart], []byte(githubCIStepStart)) {
+		// Include the nearby command heading even when CI printed environment
+		// and shell details between the heading and the failure.
+		cursor := start
+		for offset := 1; offset <= 12 && cursor > 0; offset++ {
+			lineStart := bytes.LastIndexByte(body[:cursor-1], '\n') + 1
+			raw := body[lineStart : cursor-1]
+			if bytes.Contains(raw, []byte(githubCIStepStart)) {
+				writeGitHubCIEvidenceLine(&out, number-offset, raw, secrets)
+				break
+			}
+			cursor = lineStart
+		}
+	}
 	for index := 0; index < lineCount && len(rest) > 0; index++ {
 		raw, next, _ := bytes.Cut(rest, []byte{'\n'})
 		rest = next
-		line := strings.TrimSpace(strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
-				return ' '
-			}
-			return r
-		}, string(raw)))
-		sensitive := ciCredentialLine.MatchString(line)
-		for _, secret := range secrets {
-			sensitive = sensitive || (secret != "" && strings.Contains(line, secret))
+		if number+index > errorNumber && bytes.Contains(raw, []byte(githubCIStepStart)) {
+			break
 		}
-		if sensitive {
-			line = "[credential-like line omitted]"
-		}
-		if line == "" {
-			line = "[empty]"
-		}
-		if len(line) > 360 {
-			cut := 360
-			for !utf8.RuneStart(line[cut]) {
-				cut--
-			}
-			line = line[:cut] + "…"
-		}
-		fmt.Fprintf(&out, "\nL%d %s", number+index, line)
+		writeGitHubCIEvidenceLine(&out, number+index, raw, secrets)
 	}
 	return out.String()
+}
+
+func writeGitHubCIEvidenceLine(out *strings.Builder, number int, raw []byte, secrets []string) {
+	line := strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, string(raw)))
+	sensitive := ciCredentialLine.MatchString(line)
+	for _, secret := range secrets {
+		sensitive = sensitive || (secret != "" && strings.Contains(line, secret))
+	}
+	if sensitive {
+		line = "[credential-like line omitted]"
+	}
+	if line == "" {
+		line = "[empty]"
+	}
+	if len(line) > 360 {
+		cut := 360
+		for !utf8.RuneStart(line[cut]) {
+			cut--
+		}
+		line = line[:cut] + "…"
+	}
+	fmt.Fprintf(out, "\nL%d %s", number, line)
 }

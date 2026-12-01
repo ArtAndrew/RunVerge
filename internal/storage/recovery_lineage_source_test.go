@@ -159,7 +159,7 @@ func TestRecoveryLineageSourceAuthorFullEvidenceChunk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	expected := recoveryLineageGenerationStart{Kind: "generation", Profile: "sql031-current-generation-v1", InstallationID: receipt.TargetInstallationID, RestoreID: receipt.RestoreID, ImportedSourceID: receipt.SourceID, ImportedSnapshotSHA256: receipt.SnapshotSHA256, InventorySHA256: recoverySQL031Inventory, CatalogSHA256: recoverySQL031Catalog}
+	expected := recoveryLineageGenerationStart{Kind: "generation", Profile: "sql035-current-generation-v1", InstallationID: receipt.TargetInstallationID, RestoreID: receipt.RestoreID, ImportedSourceID: receipt.SourceID, ImportedSnapshotSHA256: receipt.SnapshotSHA256, InventorySHA256: recoverySQL033Inventory, CatalogSHA256: recoverySQL034Catalog}
 	spans, err := indexRecoveryLineagePayload(ctx, bytes.NewReader(out.Bytes()), receipt.TargetInstallationID, RecoveryLineageFramingReport{Generations: 1, Records: report.Rows, PayloadBytes: int64(out.Len())}, inventory, limits)
 	if err != nil || len(spans) != 1 || spans[0].Identity != expected {
 		t.Fatal("actual generation indexing failed", err)

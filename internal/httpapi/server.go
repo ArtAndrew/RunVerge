@@ -22,11 +22,12 @@ import (
 )
 
 type Server struct {
-	Store     *storage.Store
-	Log       *slog.Logger
-	StaticDir string
-	Login     *identity.LoginService
-	GitHubCI  *GitHubCIConfig
+	Store           *storage.Store
+	Log             *slog.Logger
+	StaticDir       string
+	Login           *identity.LoginService
+	GitHubCI        *GitHubCIConfig
+	GitHubCISources map[string]GitHubCIConfig
 	// EventStreamLimit bounds the number of open task streams in this process.
 	// The zero value uses the default.
 	EventStreamLimit  int
@@ -71,6 +72,7 @@ func (s *Server) Handler() http.Handler {
 		s.ok(w, 200, domain.CurrentIdentity{PrincipalID: p.ID, OrganizationID: p.OrganizationID, Role: p.Role, PrincipalKind: p.Kind, Permissions: domain.EffectivePermissions(p)}, "")
 	}))
 	mux.HandleFunc("GET /api/v1/agents", s.auth(s.listAgents))
+	mux.HandleFunc("GET /api/v1/agents/{id}/versions/{version}", s.auth(s.publishedAgentVersion))
 	mux.HandleFunc("GET /api/v1/models", s.auth(s.listModels))
 	mux.HandleFunc("POST /api/v1/agents/{id}/publish", s.auth(s.publishAgent))
 	mux.HandleFunc("POST /api/v1/tasks", s.auth(s.createTask))
@@ -392,6 +394,23 @@ func (s *Server) listTasks(w http.ResponseWriter, r *http.Request, p domain.Prin
 	}
 	s.ok(w, 200, out, next)
 }
+func (s *Server) publishedAgentVersion(w http.ResponseWriter, r *http.Request, p domain.Principal) {
+	if !s.materialQuery(w, r) {
+		return
+	}
+	version, err := strconv.ParseInt(r.PathValue("version"), 10, 32)
+	if err != nil || version < 1 {
+		s.fail(w, r, domain.Err("invalid_request", "Некорректная версия агента", 400))
+		return
+	}
+	agent, err := s.Store.PublishedAgentVersion(r.Context(), p, r.PathValue("id"), int(version))
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.ok(w, 200, agent, "")
+}
+
 func (s *Server) listAgents(w http.ResponseWriter, r *http.Request, p domain.Principal) {
 	n, e := limit(r)
 	if e != nil {

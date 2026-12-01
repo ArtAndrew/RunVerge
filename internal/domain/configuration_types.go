@@ -63,9 +63,10 @@ type MCPConnectionProfile struct {
 }
 
 type ConfigurationDestinationProfile struct {
-	Destination ConfigurationDestination `json:"destination"`
-	Model       *ModelConnection         `json:"model,omitempty"`
-	MCP         *MCPConnectionProfile    `json:"mcp,omitempty"`
+	PreservePendingModelTasks bool                     `json:"preserve_pending_model_tasks,omitempty"`
+	Destination               ConfigurationDestination `json:"destination"`
+	Model                     *ModelConnection         `json:"model,omitempty"`
+	MCP                       *MCPConnectionProfile    `json:"mcp,omitempty"`
 }
 
 type ConfigurationScope struct {

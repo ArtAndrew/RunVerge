@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -99,7 +100,7 @@ func TestGitHubCIEvidenceReadBoundary(t *testing.T) {
 		"http://testlogs.blob.core.windows.net/x", "https://127.0.0.1/x", "https://user@testlogs.blob.core.windows.net/x",
 		"https://testlogs.blob.core.windows.net.evil.invalid/x", "https://testlogs.blob.core.windows.net:443/x",
 	} {
-		if _, err := read(facts, location, archive); err == nil || calls.Load() != 2 {
+		if _, err := read(facts, location, archive); !errors.Is(err, errGitHubCIEvidence) || calls.Load() != 2 {
 			t.Error("untrusted archive redirect was followed")
 		}
 	}
@@ -111,7 +112,7 @@ func TestGitHubCIEvidenceReadBoundary(t *testing.T) {
 	} {
 		other := facts
 		change(&other)
-		if _, err := read(other, validURL, archive); err == nil || calls.Load() != 1 {
+		if _, err := read(other, validURL, archive); !errors.Is(err, errGitHubCIEvidence) || calls.Load() != 1 {
 			t.Error("metadata mismatch did not prevent archive access")
 		}
 	}
@@ -120,8 +121,47 @@ func TestGitHubCIEvidenceReadBoundary(t *testing.T) {
 		ciTestArchive(t, strings.Repeat("x", githubCIArchiveLimit)+"##[error]"),
 		ciTestArchive(t, "line with no diagnostic marker\n"),
 	} {
-		if _, err := read(facts, validURL, bad); err == nil || calls.Load() != 3 {
+		if _, err := read(facts, validURL, bad); !errors.Is(err, errGitHubCIArchiveUnavailable) || calls.Load() != 3 {
 			t.Error("invalid or excessive archive yielded evidence")
 		}
+	}
+	transport := ciTestEvidenceTransport(t, cfg.ActionsReadToken, event.Run.ID, facts, validURL, archive, &calls)
+	for _, status := range []int{http.StatusNotFound, http.StatusForbidden} {
+		calls.Store(0)
+		client := githubCIEvidenceClient(independentCapabilitiesTransport(func(r *http.Request) (*http.Response, error) {
+			response, err := transport.RoundTrip(r)
+			if err == nil && strings.HasSuffix(r.URL.Path, "/logs") {
+				response.StatusCode = status
+				response.Header.Del("Location")
+			}
+			return response, err
+		}))
+		_, err := loadGitHubCIEvidence(context.Background(), client, cfg, event)
+		want := errGitHubCIArchiveUnavailable
+		if status == http.StatusForbidden {
+			want = errGitHubCIEvidence
+		}
+		if !errors.Is(err, want) || calls.Load() != 2 {
+			t.Errorf("logs response %d had the wrong admission classification", status)
+		}
+	}
+}
+
+func TestGitHubCIExcerptRetainsFailingStep(t *testing.T) {
+	archive := ciTestArchive(t, "starting\n##[group]Run verify compose\nshell\nenv\n##[endgroup]\n"+
+		"diagnostics retained\n##[error]Process completed with exit code 1.\nstep footer\n"+
+		"##[group]Run upload evidence\nunrelated output\n")
+	excerpt, err := githubCIExcerpt(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, expected := range []string{"L2 ##[group]Run verify compose", "L6 diagnostics retained",
+		"L7 ##[error]Process completed with exit code 1.", "L8 step footer"} {
+		if !strings.Contains(excerpt, expected) {
+			t.Errorf("expected %q in excerpt", expected)
+		}
+	}
+	if strings.Contains(excerpt, "Run upload evidence") || strings.Contains(excerpt, "unrelated output") {
+		t.Fatal("excerpt included the next workflow step")
 	}
 }

@@ -18,6 +18,7 @@ import time
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, build_opener
 
+import provider_local_model as local_model
 import server_setup
 
 REPO = Path(__file__).resolve().parents[1]
@@ -99,6 +100,19 @@ def read_plan(path):
     return value
 
 
+def registry_tenants(root):
+    return sorted(entry.name for entry in root.iterdir() if TENANT.fullmatch(entry.name))
+
+
+def tenant_plan(root, tenant):
+    require(TENANT.fullmatch(tenant), 'Invalid tenant reference')
+    record = root / tenant
+    private_directory(record)
+    plan = read_plan(record / 'provision.json')
+    require(plan['tenant'] == tenant, 'Provider registry identity differs')
+    return plan
+
+
 def command(args, env, label, timeout=120):
     result = subprocess.run(args, env=env, text=True, capture_output=True, timeout=timeout)
     require(result.returncode == 0, label + ' failed. Inspect the dedicated Compose project and retry the same request')
@@ -120,47 +134,87 @@ def owned_settings(directory):
                 'Dedicated private database settings are incomplete')
 
 
-def compose_command(project):
-    return [*DOCKER, 'compose', '--env-file', '/dev/null', '--project-name', project,
+def compose_command(project, *, oidc=False, model=False):
+    base = [*DOCKER, 'compose', '--env-file', '/dev/null', '--project-name', project,
             '--file', str(REPO / 'deploy/compose.yaml')]
+    if oidc:
+        for name in ('organization.compose.yaml', 'provider-oidc.compose.yaml'):
+            base.extend(['--file', str(REPO / 'deploy' / name)])
+    if model:
+        base.extend(['--file', str(REPO / 'deploy/provider-local-model.compose.yaml')])
+    return base
 
 
-def inspect(kind, identifier, env, *fields):
+def inspect(kind, identifier, env, *fields, timeout=120):
     template = '[' + ','.join('{{json ' + field + '}}' for field in fields) + ']'
     return json.loads(command([*DOCKER, 'inspect', '--type', kind, '--format', template, identifier],
-                              env, 'Inspect dedicated ' + kind))
+                              env, 'Inspect dedicated ' + kind, timeout))
 
 
-def placement(plan, compose, env):
+def executors(plan):
+    return ('api', 'model', 'worker') if plan.get('local_model') else EXECUTORS
+
+
+def plan_compose(plan):
+    return compose_command(plan['project'], oidc=bool(plan.get('sso_profile')), model=bool(plan.get('local_model')))
+
+
+def placement(plan, compose, env, *, timeout=120):
     project = plan['project']
     network_name = project + '_default'
-    network_id, labels, attached = inspect('network', network_name, env, '.Id', '.Labels', '.Containers')
+    network_id, labels, attached = inspect('network', network_name, env, '.Id', '.Labels', '.Containers',
+                                           timeout=timeout)
     require(re.fullmatch(r'[a-f0-9]{64}', network_id) and labels.get('com.docker.compose.project') == project,
             'Dedicated network does not belong to the reserved project')
     services = {}
     states = {}
-    for service in ('db', *EXECUTORS):
-        container = command([*compose, 'ps', '--all', '--quiet', service], env, 'Locate dedicated ' + service)
+    for service in ('db', *executors(plan)):
+        container = command([*compose, 'ps', '--all', '--quiet', service], env, 'Locate dedicated ' + service, timeout)
         require(re.fullmatch(r'[a-f0-9]{64}', container), 'Dedicated project is missing a unique ' + service)
         status, restart, networks, bindings, image = inspect('container', container, env, '.State.Status',
-            '.HostConfig.RestartPolicy.Name', '.NetworkSettings.Networks', '.HostConfig.PortBindings', '.Image')
+            '.HostConfig.RestartPolicy.Name', '.NetworkSettings.Networks', '.HostConfig.PortBindings', '.Image',
+            timeout=timeout)
         require(status in ('running', 'exited') and (service != 'db' or status == 'running'),
                 'Dedicated ' + service + ' is not in a supported process state')
         network = networks.get(network_name)
-        require(len(networks) == 1 and isinstance(network, dict)
-                and network.get('NetworkID') in ((network_id,) if status == 'running' else ('', network_id)),
-                'Dedicated container joined an unexpected network')
-        expected_bindings = {'8080/tcp': [{'HostIp': '127.0.0.1', 'HostPort': str(plan['port'])}]} if service == 'api' else {}
+        if service == 'worker' and plan.get('local_model'):
+            mode, = inspect('container', container, env, '.HostConfig.NetworkMode', timeout=timeout)
+            require(not networks and mode == 'container:' + services['model'],
+                    'Dedicated worker must share its own model network namespace')
+        else:
+            require(len(networks) == 1 and isinstance(network, dict)
+                    and network.get('NetworkID') in ((network_id,) if status == 'running' else ('', network_id)),
+                    'Dedicated container joined an unexpected network')
+        api_port = '8443/tcp' if plan.get('sso_profile') else '8080/tcp'
+        expected_bindings = {api_port: [{'HostIp': '127.0.0.1', 'HostPort': str(plan['port'])}]} if service == 'api' else {}
         require((bindings or {}) == expected_bindings, 'Dedicated container has unexpected port exposure')
         if service != 'db':
-            require(image == plan['image_id'], 'Dedicated API or worker uses an unexpected image')
+            if service == 'model':
+                reference, mounts, args = inspect('container', container, env, '.Config.Image', '.Mounts', '.Config.Cmd', timeout=timeout)
+                require(reference == local_model.MODEL_IMAGE and len(mounts) == 1
+                        and mounts[0]['Type'] == 'bind' and mounts[0]['Source'] == env['RUNVERGE_PROVIDER_GGUF']
+                        and mounts[0]['Destination'] == '/models/qwen.gguf' and not mounts[0]['RW']
+                        and args == local_model.MODEL_ARGS,
+                        'Unexpected model image, weights or listener')
+            else:
+                require(image == plan['image_id'], 'Dedicated API or worker uses an unexpected image')
             states[service] = {'status': status, 'restart_policy': restart}
         services[service] = container
     require(set(attached or ()) <= set(services.values()), 'Unexpected process on the dedicated network')
-    mounts, = inspect('container', services['db'], env, '.Mounts')
+    mounts, = inspect('container', services['db'], env, '.Mounts', timeout=timeout)
     data = [item for item in mounts if item.get('Destination') == '/var/lib/postgresql']
     require(len(data) == 1 and data[0].get('Type') == 'volume' and data[0].get('Name') == project + '_postgres',
             'Dedicated PostgreSQL does not use its own volume')
+    if plan.get('sso_profile'):
+        api_mounts, = inspect('container', services['api'], env, '.Mounts', timeout=timeout)
+        identity = [m for m in api_mounts if m['Destination'] == '/run/runverge/identity']
+        require(len(identity) == 1 and identity[0]['Type'] == 'bind'
+                and identity[0]['Source'] == env['RUNVERGE_PROVIDER_IDENTITY'] and not identity[0]['RW'],
+                'Dedicated API does not use its own read-only identity directory')
+        worker_mounts, = inspect('container', services['worker'], env, '.Mounts', timeout=timeout)
+        documents = [m for m in worker_mounts if m['Destination'] == '/state']
+        require(len(documents) == 1 and documents[0]['Type'] == 'volume' and not documents[0]['RW']
+                and documents[0]['Name'] == project + '_document_keys', 'Unexpected worker key volume')
     return {'services': services, 'network_id': network_id, 'volume': data[0]['Name']}, states
 
 
@@ -178,15 +232,37 @@ def ready(url):
     raise ValueError('Dedicated API did not become ready. Inspect the reserved installation')
 
 
+def wait_ready(plan, compose, env):
+    if not plan.get('sso_profile'):
+        return ready(api_url(plan))
+    # Verify the local listener and certificate using the application's healthcheck.
+    deadline = time.monotonic() + 50
+    while time.monotonic() < deadline:
+        status = subprocess.run([*compose, 'exec', '-T', 'api', '/usr/local/bin/runverge-healthcheck', '--organization'],
+                                env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+        if status.returncode == 0:
+            return
+        time.sleep(0.5)
+    raise ValueError('The tenant HTTPS healthcheck did not become ready')
+
+
 def deployment_environment(root, tenant, spec):
     docker_config = root / '.docker'
     private_directory(docker_config)
-    return {'PATH': '/usr/local/bin:/usr/bin:/bin', 'DOCKER_CONFIG': str(docker_config),
+    env = {'PATH': '/usr/local/bin:/usr/bin:/bin', 'DOCKER_CONFIG': str(docker_config),
             'RUNVERGE_IMAGE': spec['image_id'], 'RUNVERGE_PRIVATE_DIR': str(tenant / 'settings'),
             'RUNVERGE_PORT': str(spec['port'])}
+    if spec.get('sso_profile'):
+        env.update(RUNVERGE_HTTPS_PORT=str(spec['port']), RUNVERGE_HTTPS_BIND='127.0.0.1',
+                   RUNVERGE_PROVIDER_IDENTITY=str(root / '.sso' / spec['tenant'] / 'identity'))
+    if spec.get('local_model'):
+        env['RUNVERGE_PROVIDER_GGUF'] = str(local_model.cache_path(root))
+    return env
 
 
 def api_url(plan):
+    if plan.get("sso_profile"):
+        return plan["workspace_origin"]
     return f"http://127.0.0.1:{plan['port']}"
 
 
@@ -200,8 +276,8 @@ def receipt(plan):
             'image_id': plan['image_id'], 'lifecycle': lifecycle_state(plan)}
 
 
-def observe(plan, compose, env):
-    actual, states = placement(plan, compose, env)
+def observe(plan, compose, env, *, timeout=120):
+    actual, states = placement(plan, compose, env, timeout=timeout)
     require(actual == plan.get('placement'), 'The completed placement changed. Inspect before any recovery operation')
     return states
 
@@ -214,19 +290,34 @@ def state_matches(states, state):
     return False
 
 
-def provision_spec(tenant, name, port, image, budget=None):
+def provision_spec(tenant, name, port, image, budget=None, sso_profile=None):
     budget = 100_000_000 if budget is None else budget
     require(isinstance(tenant, str) and TENANT.fullmatch(tenant)
             and isinstance(image, str) and IMAGE.fullmatch(image)
             and type(port) is int and 1024 <= port <= 65535 and type(budget) is int and 0 < budget <= MAX_BUDGET_MICROUSD
             and isinstance(name, str) and name.strip() and len(name.encode()) <= 120 and '\x00' not in name,
             'Provisioning requires a valid name, budget, image ID and loopback port')
-    return {'version': 1, 'tenant': tenant, 'name': name, 'port': port,
+    require(sso_profile is None or isinstance(sso_profile, str) and re.fullmatch(r'sso_[0-9a-f]{32}', sso_profile),
+            'Select the enrolled sign-in profile for this tenant')
+    return {**({'sso_profile': sso_profile} if sso_profile else {}),
+            'version': 1, 'tenant': tenant, 'name': name, 'port': port,
             'image_id': image, 'budget_microusd': budget}
 
 
 def provision(root, spec):
+    import provider_capacity
+    import provider_identity
+
     with state_lock(root):
+        profile = None
+        registered = provider_identity.profile_dir(root, spec['tenant'])
+        if spec.get('sso_profile') or os.path.lexists(registered):
+            profile = provider_identity.load_profile(root, spec['tenant'])
+            require(not profile.get('retired') and profile['id'] == spec.get('sso_profile') and profile['port'] == spec['port'],
+                    'Use the sign-in profile and port enrolled for this customer')
+        if profile and profile.get('local_model'):
+            require(profile['local_model'] == local_model.MODEL_SHA256, 'Unknown model in the host profile')
+            spec = dict(spec, local_model=profile['local_model'])
         record = root / spec['tenant']
         record.mkdir(mode=0o700, exist_ok=True)
         private_directory(record)
@@ -239,6 +330,14 @@ def provision(root, spec):
             require(all(plan.get(key) == value for key, value in spec.items()),
                     'This tenant already has a different immutable provisioning request')
         else:
+            provider_capacity.check_new(root, spec)
+            if registered.parent.exists():
+                private_directory(registered.parent)
+                for sibling in registered.parent.iterdir():
+                    if sibling != registered and TENANT.fullmatch(sibling.name):
+                        other = provider_identity.load_profile(root, sibling.name)
+                        require(other.get('retired') or other['port'] != spec['port'],
+                                'That port is reserved by a sign-in profile')
             for other in root.iterdir():
                 if other == record or not TENANT.fullmatch(other.name):
                     continue
@@ -253,9 +352,11 @@ def provision(root, spec):
                 require(not command([*DOCKER, *list_args, '--filter', 'label=com.docker.compose.project=' + project],
                                     env, 'Reserve new Compose project'), 'Compose project identity already exists')
             plan = dict(spec, project=project, state='pending')
+            if profile:
+                plan['workspace_origin'] = profile['origin']
             save_plan(plan_file, plan)
-        compose = compose_command(plan['project'])
-        url = api_url(plan)
+        require(plan.get('sso_profile') == spec.get('sso_profile'), 'Sign-in profile differs from the original installation')
+        compose = plan_compose(plan)
 
         if plan['state'] == 'ready':
             phase = lifecycle_state(plan)['state']
@@ -264,7 +365,7 @@ def provision(root, spec):
             if phase in ('active', 'suspended'):
                 require(state_matches(states, phase), 'Installation processes differ from the saved lifecycle state')
             if phase == 'active':
-                ready(url)
+                wait_ready(plan, compose, env)
         else:
             require(command([*DOCKER, 'image', 'inspect', '--format', '{{.Id}}', plan['image_id']],
                             env, 'Check pinned local application image') == plan['image_id'],
@@ -275,20 +376,27 @@ def provision(root, spec):
                 require(not command([*DOCKER, 'volume', 'ls', '--quiet', '--filter',
                                     'label=com.docker.compose.project=' + plan['project']], env, 'Check uninitialized volume'),
                         'Existing volumes need their original private database settings')
+            if plan.get('local_model'):
+                private_directory(local_model.cache_path(root).parent)
+                local_model.verify(local_model.cache_path(root), cached=True)
             owned_settings(settings)
             command([*compose, 'up', '--detach', '--no-build', '--pull', 'never', '--no-recreate',
                      'db', 'api', 'worker'], env, 'Start dedicated services')
-            ready(url)
+            wait_ready(plan, compose, env)
             physical, states = placement(plan, compose, env)
             require(state_matches(states, 'active'), 'Dedicated services did not become active')
             raw = command([*compose, '--profile', 'admin', 'run', '--no-deps', '--pull', 'never', '--rm',
                            '-T', 'admin', 'bootstrap-dedicated', '--state-dir', '/state',
-                           '--name', plan['name'], '--budget-microusd', str(plan['budget_microusd'])],
+                           '--name', plan['name'], '--budget-microusd', str(plan['budget_microusd']),
+                           *(['--owner-issuer', profile['issuer'], '--owner-subject', profile['owner_subject']] if profile else [])],
                           env, 'Initialize dedicated owner')
             owner = json.loads(raw)
             require(re.fullmatch(r'org_[a-f0-9]{32}', owner.get('organization_id', ''))
                     and re.fullmatch(r'usr_[a-f0-9]{32}', owner.get('owner_principal_id', ''))
                     and owner.get('credentials_file') == 'bootstrap.json', 'Invalid dedicated owner receipt')
+            if plan.get('local_model'):
+                command([*compose, 'exec', '-T', 'worker', '/app/bin/platform', 'install-model',
+                         '--compose-local-organization', owner['organization_id']], env, 'Register dedicated CPU model')
             plan.update(state='ready', placement=physical, organization_id=owner['organization_id'],
                         owner_principal_id=owner['owner_principal_id'])
             save_plan(plan_file, plan)
@@ -298,19 +406,29 @@ def provision(root, spec):
 
 def change_processes(plan, compose, env, state, observed):
     containers = plan['placement']['services']
-    targets = [containers[service] for service in EXECUTORS]
+    targets = [containers[service] for service in executors(plan)]
     if state == 'suspended':
         command([*DOCKER, 'update', '--restart', 'no', *targets], env, 'Disable automatic executor restart')
         states = observe(plan, compose, env)
         require(all(item['restart_policy'] == 'no' for item in states.values()),
                 'Automatic executor restart is still enabled')
-        running = [containers[service] for service in EXECUTORS if states[service]['status'] == 'running']
+        if 'model' in states and states['worker']['status'] == 'running':
+            command([*DOCKER, 'stop', '--time', '30', containers['worker']], env, 'Stop worker before its model network')
+            states['worker']['status'] = 'exited'
+        running = [containers[service] for service in executors(plan) if states[service]['status'] == 'running']
         if running:
             command([*DOCKER, 'stop', '--time', '30', *running], env, 'Stop dedicated API and worker')
     else:
         if observed['api']['status'] != 'running':
             command([*DOCKER, 'start', containers['api']], env, 'Start dedicated API')
-        ready(api_url(plan))
+        wait_ready(plan, compose, env)
+        if 'model' in observed:
+            if observed['model']['status'] != 'running':
+                command([*DOCKER, 'start', containers['model']], env, 'Start dedicated CPU model')
+            deadline = time.monotonic() + 90
+            while inspect('container', containers['model'], env, '.State.Health.Status')[0] != 'healthy':
+                require(time.monotonic() < deadline, 'Dedicated CPU model did not become ready')
+                time.sleep(1)
         if observed['worker']['status'] != 'running':
             command([*DOCKER, 'start', containers['worker']], env, 'Start dedicated worker')
         command([*DOCKER, 'update', '--restart', 'unless-stopped', *targets], env, 'Restore executor restart policy')
@@ -377,6 +495,10 @@ def export_archive(root, record, plan, env, keys, output):
             'archive_directory': str(output), 'receipt_sha256': digest}
 
 
+def managed_volumes(plan):
+    return ('postgres', 'admin', 'document_keys') if plan.get('sso_profile') else ('postgres', 'admin')
+
+
 def project_resources(plan, env):
     project = plan['project']
     label = 'label=com.docker.compose.project=' + project
@@ -391,8 +513,9 @@ def project_resources(plan, env):
             networks.add(identifier)
     volumes = set(command([*DOCKER, 'volume', 'ls', '--quiet', '--filter', label],
                           env, 'List dedicated project volumes').splitlines())
+    reserved = {project + '_' + role for role in managed_volumes(plan)}
     for name in command([*DOCKER, 'volume', 'ls', '--quiet'], env, 'Inspect reserved volume names').splitlines():
-        if name in (project + '_postgres', project + '_admin'):
+        if name in reserved:
             volumes.add(name)
     return {'containers': set(containers), 'networks': networks, 'volumes': volumes}
 
@@ -422,8 +545,8 @@ def check_deletion_settings(record, saved):
     return current
 
 
-def daemon_id(env):
-    value = command([*DOCKER, 'info', '--format', '{{.ID}}'], env, 'Inspect the local Docker daemon identity')
+def daemon_id(env, *, timeout=120):
+    value = command([*DOCKER, 'info', '--format', '{{.ID}}'], env, 'Inspect the local Docker daemon identity', timeout)
     require(re.fullmatch(r'[a-zA-Z0-9:-]{12,128}', value), 'Docker daemon identity is unavailable')
     return value
 
@@ -445,7 +568,7 @@ def check_volume(plan, deletion, name, env, *, mark=False):
     driver, scope, options, labels = inspect('volume', name, env, '.Driver', '.Scope', '.Options', '.Labels')
     labels = labels or {}
     role = name.removeprefix(plan['project'] + '_')
-    require(role in ('postgres', 'admin') and driver == 'local' and scope == 'local' and not options
+    require(role in managed_volumes(plan) and driver == 'local' and scope == 'local' and not options
             and labels.get('com.docker.compose.project') == plan['project']
             and labels.get('com.docker.compose.volume') == role,
             'A reserved volume is not the original managed volume')
@@ -473,7 +596,7 @@ def capture_deletion(record, plan, compose, env):
     migrations = resources['containers'] - set(placement_ids.values())
     require(set(placement_ids.values()) <= resources['containers'] and len(migrations) <= 1
             and resources['networks'] == {plan['placement']['network_id']}
-            and resources['volumes'] == {plan['placement']['volume'], plan['project'] + '_admin'},
+            and resources['volumes'] == {plan['project'] + '_' + role for role in managed_volumes(plan)},
             'Dedicated project has changed resources. Inspect before deleting')
     for identifier in migrations:
         labels, status, image = inspect('container', identifier, env, '.Config.Labels', '.State.Status', '.Image')
@@ -562,6 +685,10 @@ def delete_installation(record, path, plan, compose, env, expected, confirmed_or
     if db in remaining['containers']:
         command([*DOCKER, 'update', '--restart', 'no', db], env, 'Disable dedicated database restart')
         command([*DOCKER, 'stop', '--time', '30', db], env, 'Stop the dedicated database')
+    worker = plan['placement']['services']['worker']
+    if plan.get('local_model') and worker in remaining['containers']:
+        command([*DOCKER, 'rm', worker], env, 'Remove stopped worker before the model network namespace')
+        remaining['containers'].remove(worker)
     if remaining['containers']:
         command([*DOCKER, 'rm', *sorted(remaining['containers'])], env, 'Remove exact dedicated containers')
     for identifier in sorted(remaining['networks']):
@@ -583,7 +710,7 @@ def operate(root, tenant, operation, expected, *, keys_file=None, output=None, c
         plan = read_plan(path)
         require(plan.get('tenant') == tenant and plan['state'] == 'ready', 'Select a completed dedicated installation')
         env = deployment_environment(root, record, plan)
-        compose = compose_command(plan['project'])
+        compose = plan_compose(plan)
         current = lifecycle_state(plan)
         if operation == 'delete':
             return delete_installation(record, path, plan, compose, env, expected, confirmed_org)
@@ -614,10 +741,13 @@ def operate(root, tenant, operation, expected, *, keys_file=None, output=None, c
             require(current['generation'] == generation and current['state'] == transition,
                     'Stale lifecycle generation or wrong starting state. Inspect the installation')
 
+        if target == 'active' and plan.get('local_model'):
+            private_directory(local_model.cache_path(root).parent)
+            local_model.verify(local_model.cache_path(root), cached=True)
         if not state_matches(states, target):
             change_processes(plan, compose, env, target, states)
         elif target == 'active':
-            ready(api_url(plan))
+            wait_ready(plan, compose, env)
         plan['lifecycle'] = {'state': target, 'generation': generation}
         save_plan(path, plan)
         return receipt(plan)
@@ -634,6 +764,7 @@ def main():
     parser.add_argument('--confirm-organization-id', help='exact organization ID shown by status for permanent deletion')
     parser.add_argument('--name')
     parser.add_argument('--port', type=int, help='unused loopback port')
+    parser.add_argument('--sso-profile', help='ID prepared for this tenant on the operator host')
     parser.add_argument('--image-id', help='full immutable local Docker image ID')
     parser.add_argument('--budget-microusd', type=int)
     args = parser.parse_args()
@@ -651,11 +782,11 @@ def main():
             require(args.confirm_organization_id is None, 'Organization confirmation applies only to deletion')
         if args.operation == 'provision':
             require(args.expected_generation is None, 'Provisioning does not take a lifecycle generation')
-            spec = provision_spec(args.tenant, args.name, args.port, args.image_id, args.budget_microusd)
+            spec = provision_spec(args.tenant, args.name, args.port, args.image_id, args.budget_microusd, args.sso_profile)
             result = provision(args.state_dir, spec)
         else:
             expected = args.expected_generation
-            require(all(value is None for value in (args.name, args.port, args.image_id, args.budget_microusd))
+            require(all(value is None for value in (args.name, args.port, args.image_id, args.budget_microusd, args.sso_profile))
                     and (expected is None if args.operation == 'status' else expected is not None and expected >= 0),
                     'Select only the tenant and the current lifecycle generation for a state change')
             result = operate(args.state_dir, args.tenant, args.operation, expected,

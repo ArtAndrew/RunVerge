@@ -2,7 +2,7 @@
 
 **Un espace de travail auto-hébergé pour confier des tâches à des agents et faire vérifier leurs résultats en équipe.**
 
-[**Alpha.8 · Téléchargements et notes de version**](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-alpha.8) · [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
+[**0.14.0-dev.beta1-organization.15 · Téléchargements et notes de version**](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15) · [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
 
 ![Tâche, brouillon, attribution, relecture et décision enregistrée](docs/images/fr/workflow.svg)
 
@@ -10,17 +10,17 @@ Donnez à l’agent une tâche et ses sources. Confiez ensuite le brouillon enre
 
 ## Installation sous Linux
 
-Téléchargez AMD64 pour un serveur Intel ou AMD, ou ARM64 pour un serveur Arm. Décompressez le paquet et chargez l’image Docker.
+Téléchargez l’archive de votre serveur Linux (AMD64 ou ARM64), vérifiez sa somme SHA-256 et décompressez-la. Prévoyez Docker Compose, Python 3, un certificat HTTPS et un client OIDC.
 
-```sh
-docker image load -i image.tar.gz
-docker compose -f deploy/pilot.compose.yaml up --no-build --wait --wait-timeout 900
-```
+[Installer et se connecter](docs/ORGANIZATION-BUNDLE.md#install-and-sign-in) · [Exploitation par un fournisseur](docs/PROVIDER-API.md)
 
-- **[Pilote en équipe](docs/COMPOSE-PILOT.md)**. Docker Compose lance un modèle local sur CPU et crée un compte propriétaire et deux membres. Essayez la tâche fournie avec des données fictives.
-- **[Connexion de l’organisation](docs/ORGANIZATION-COMPOSE.md)**. Utilisez HTTPS et votre fournisseur OpenID Connect. Reliez chaque compte professionnel à un membre RunVerge et définissez son rôle.
+## Essayer à deux
 
-Le pilote local télécharge environ 1,12 Go de poids du modèle au premier démarrage. Le profil HTTPS utilise un modèle configuré séparément.
+Comparez deux offres de fournisseurs. Une personne transmet les conditions à l’agent et confie le brouillon à un collègue. Celui-ci vérifie les prix et les délais dans les offres originales, puis accepte le résultat ou demande une correction.
+
+[Essayer à deux](examples/supplier-offers/README.md)
+
+Le propriétaire de l’organisation peut limiter les réponses du modèle Qwen sur CPU à 256 ou 1024 jetons. Le réglage s’applique aux nouvelles tâches. Les anciens brouillons et les décisions sont conservés. [Régler la longueur des réponses du modèle local](docs/LOCAL-MODELS.md#change-the-response-limit-in-an-installed-team)
 
 ## À qui s’adresse RunVerge ?
 
@@ -44,7 +44,7 @@ LangChain, LangGraph, Deep Agents et DeepSeek Harness donnent des moyens de cons
 
 [API HTTP](contracts/openapi.json) · [SDK Python](packages/python-sdk) · [SDK TypeScript](packages/typescript-sdk) · [Adaptateur MCP](docs/MCP-ADAPTER.md)
 
-Alpha.8 est une version préliminaire pour les nouvelles installations et les données de test. Le parcours SSO a été vérifié avec un fournisseur de test isolé. Le précédent paquet macOS ARM64 est disponible dans [alpha.7](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-alpha.7).
+Version de développement destinée aux données de test. Le parcours en équipe a été vérifié sous Linux ARM64. Une archive AMD64 est également disponible.
 
 ## Licence
 

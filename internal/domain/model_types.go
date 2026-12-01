@@ -16,6 +16,7 @@ type DispatchPermit struct {
 // ModelCandidate is untrusted model output with immutable execution provenance.
 // Usage-based estimates are not final provider cost evidence or task acceptance.
 type ModelCandidate struct {
+	OutputLimitReached                                         bool
 	Text, ProviderRequestID, Model, PriceVersion, IntentDigest string
 	InputTokens, OutputTokens, EstimatedMicroUSD               int64
 	ToolCalls                                                  []ModelToolCall

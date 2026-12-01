@@ -23,7 +23,8 @@ Base `/api/v1`:
 - `GET /members/capabilities` → MembershipCapabilities.
 - `GET /members?cursor=...&limit=...` → paginated OrganizationMember list.
 - `GET /members/{principal_id}` → OrganizationMember.
-- `POST /members` → OrganizationMember201; input `{display_name,role,reason}`.
+- `POST /members` → OrganizationMember201; input `{display_name,role,reason}`
+  with optional `sso: {expected_issuer,subject}` for an SSO owner session.
 - `POST /members/{principal_id}/update` → OrganizationMember200; input
   `{expected_version,display_name,role,active,reason}`. Every field is required;
   `active` must be explicitly true or false. Missing/null does not mean false.
@@ -50,17 +51,19 @@ updated_at, optional credentials_revoked_at, available_commands:string[] and
 assignable_roles:string[]. Commands are `update` and `revoke_credentials`.
 Capabilities are current server decisions, not delegated authorization.
 MembershipCapabilities: organization_id, can_create_members, assignable_roles,
-self_management_allowed=false. No browser/token/session hashes, issuer/subject,
-secret references, internal generations or security epochs are exposed.
+self_management_allowed=false. The optional sso_enrollment_issuer is the
+configured provider for an eligible owner session. The response excludes
+personal subjects, credentials, internal generations and security epochs.
 
-Creation allocates a NEW opaque global principal and one local membership.
-Display names are organization-local; renaming a member never renames a global
-principal. No caller-supplied principal ID, email, issuer/subject, global lookup,
-account merge or secret token is accepted or returned. Creation is provisioning,
-not a delivered invitation or proof of external identity ownership. Login is
-connected separately through existing trusted-host identity linking or an
-explicit trusted-host development credential issuer. Existing identity mappings
-cannot silently switch principals. Automatic corporate onboarding remains open.
+Creation allocates a new opaque global principal and one local membership.
+Display names are organization-local. An owner signed in through the configured
+provider can also connect a new employee to its exact OIDC subject in the same
+transaction. The submitted issuer must match live configuration. The employee
+proves ownership on sign-in when the provider issues a signed ID token for the
+same issuer and subject. An existing binding conflicts with this creation and
+the transaction leaves the directory and audit unchanged. The employee signs in
+with their existing corporate account. Bearer clients and MCP use the local creation shape.
+Existing local members can be connected by a trusted host operator.
 
 Audit entries contain id, organization_id, actor_id, target_principal_id,
 action (`member.created`, `member.updated`, `member.credentials_revoked`), reason,

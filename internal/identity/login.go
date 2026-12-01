@@ -38,6 +38,7 @@ type LoginConfig struct {
 	PublicOrigin, RedirectURI  string
 	ClientSecret               string
 	TokenAuthMethod            string // "none" or "client_secret_basic", explicit
+	BackchannelLogout          bool
 	CSRFKey                    []byte
 	AdditionalEndpointOrigins  []string
 	TransactionTTL, SessionTTL time.Duration
@@ -54,6 +55,7 @@ type LoginService struct {
 	publicOrigin, publicHost string
 	csrfKey                  []byte
 	txTTL, sessionTTL        time.Duration
+	backchannelLogout        bool
 	closed                   atomic.Bool
 }
 
@@ -99,6 +101,13 @@ func NewLoginService(ctx context.Context, cfg LoginConfig, store LoginStore) (*L
 	var metadata map[string]json.RawMessage
 	if v.provider.Claims(&metadata) != nil {
 		return fail()
+	}
+	if cfg.BackchannelLogout {
+		var supported, sessions bool
+		if json.Unmarshal(metadata["backchannel_logout_supported"], &supported) != nil || !supported ||
+			json.Unmarshal(metadata["backchannel_logout_session_supported"], &sessions) != nil || !sessions {
+			return fail()
+		}
 	}
 	var authURL, tokenURL string
 	if json.Unmarshal(metadata["authorization_endpoint"], &authURL) != nil ||
@@ -148,7 +157,7 @@ func NewLoginService(ctx context.Context, cfg LoginConfig, store LoginStore) (*L
 			RedirectURL: cfg.RedirectURI, Scopes: []string{"openid", "profile", "email"},
 			Endpoint: oauth2.Endpoint{AuthURL: authURL, TokenURL: tokenURL, AuthStyle: authStyle}},
 		publicOrigin: cfg.PublicOrigin, publicHost: public.Host, csrfKey: append([]byte(nil), cfg.CSRFKey...),
-		txTTL: cfg.TransactionTTL, sessionTTL: cfg.SessionTTL,
+		txTTL: cfg.TransactionTTL, sessionTTL: cfg.SessionTTL, backchannelLogout: cfg.BackchannelLogout,
 	}, nil
 }
 
@@ -175,7 +184,7 @@ func (s *LoginService) AuthorizationOrigin() string {
 	return u.Scheme + "://" + u.Host
 }
 
-// Handler exposes only the five fixed login/session routes. Applications may
+// Handler exposes fixed login and session routes. Applications may
 // alternatively register the exported Handle* methods on their existing router.
 func (s *LoginService) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -190,6 +199,8 @@ func (s *LoginService) Handler() http.Handler {
 			s.HandleRotate(w, r)
 		case LogoutPath:
 			s.HandleLogout(w, r)
+		case BackchannelLogoutPath:
+			s.handleBackchannelLogout(w, r)
 		default:
 			loginError(w, http.StatusNotFound, "not_found")
 		}
@@ -271,7 +282,7 @@ func (s *LoginService) HandleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	claims, err := s.verifier.Verify(r.Context(), rawID, tx.Nonce)
-	if err != nil {
+	if err != nil || (s.backchannelLogout && claims.sessionID == "") {
 		loginError(w, 400, "login_rejected")
 		return
 	}
@@ -293,6 +304,10 @@ func (s *LoginService) HandleCallback(w http.ResponseWriter, r *http.Request) {
 	now = time.Now().UTC()
 	session := BrowserSession{ID: "ses_" + id, TokenHash: loginHash(rawSession), PrincipalID: principalID,
 		Issuer: claims.Issuer, Subject: claims.Subject, AuthenticatedAt: now, CreatedAt: now, ExpiresAt: now.Add(s.sessionTTL)}
+	if claims.sessionID != "" {
+		session.OIDCClientID = s.verifier.clientID
+		session.OIDCSessionDigest = providerSessionDigest(claims.sessionID)
+	}
 	previous, cookieErr := optionalLoginCookie(r, SessionCookieName)
 	if cookieErr != nil {
 		loginError(w, 400, "login_rejected")
@@ -328,6 +343,8 @@ func (s *LoginService) SessionFromRequest(ctx context.Context, r *http.Request) 
 		return BrowserSession{}, ErrLoginStoreUnavailable
 	}
 	if session.TokenHash != loginHash(raw) || session.Issuer != s.verifier.issuer ||
+		(session.OIDCClientID != "" && session.OIDCClientID != s.verifier.clientID) ||
+		(s.backchannelLogout && session.OIDCSessionDigest == "") ||
 		!validText(session.ID, 128, true) || !validText(session.PrincipalID, 128, true) || !validText(session.Subject, 255, true) ||
 		!time.Now().Before(session.ExpiresAt) {
 		return BrowserSession{}, ErrSessionInvalid
@@ -468,6 +485,12 @@ func strictLoginQuery(raw string) (url.Values, error) {
 		}
 		switch key {
 		case "state", "code", "iss", "error", "error_description", "error_uri":
+		case "session_state":
+			// OIDC Session Management adds this opaque provider value.
+			// The login transaction uses its separately validated state.
+			if strings.ContainsRune(all[0], ' ') {
+				return nil, ErrLoginRejected
+			}
 		default:
 			return nil, ErrLoginRejected
 		}
@@ -525,6 +548,17 @@ func (s *LoginService) safeReadOrigin(r *http.Request) bool {
 }
 
 func (s *LoginService) checkRequest(w http.ResponseWriter, r *http.Request, method, path string, query bool) bool {
+	if !s.checkEndpoint(w, r, method, path, query) {
+		return false
+	}
+	if r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+		loginError(w, 400, "invalid_request")
+		return false
+	}
+	return true
+}
+
+func (s *LoginService) checkEndpoint(w http.ResponseWriter, r *http.Request, method, path string, query bool) bool {
 	loginHeaders(w)
 	if s.closed.Load() {
 		loginError(w, 503, "unavailable")
@@ -536,7 +570,7 @@ func (s *LoginService) checkRequest(w http.ResponseWriter, r *http.Request, meth
 		return false
 	}
 	if r.Host != s.publicHost || r.URL.Path != path || r.URL.RawPath != "" || r.URL.Fragment != "" ||
-		(!query && (r.URL.RawQuery != "" || r.URL.ForceQuery)) || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+		(!query && (r.URL.RawQuery != "" || r.URL.ForceQuery)) {
 		loginError(w, 400, "invalid_request")
 		return false
 	}

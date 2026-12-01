@@ -37,6 +37,14 @@ test('publication requires nonblank content and valid JSON, independently of dra
  }
  const content='{"quoted":"<script>alert(1)</script>"}',digest=hash(content);assert.equal((await bindMaterialPublication(task,{...head,media_type:'application/json',head_content_digest:digest},{content,revision:{...body.revision,content_digest:digest}})).content.content,content)
 })
-test('stopped runs terminal tasks and missing execution metadata cannot publish',async()=>{
- for(const change of[{status:'blocked',waiting_reason:'candidate_changes_requested'},{status:'succeeded'},{status:'failed'},{status:'cancelled'},{status:'running'},{candidate_id:undefined},{current_run_id:undefined},{attempt_count:undefined}]){assert.ok(publicationBlockReason({...task,...change}));await assert.rejects(bindMaterialPublication({...task,...change},head,body))}
+test('returned root text can be resubmitted using the same attempt',async()=>{
+ const returned={...task,status:'blocked',waiting_reason:'candidate_changes_requested',max_runs:1,financial_hold:true}
+ const snapshot=await bindMaterialPublication(returned,head,body,'model')
+ assert.equal(snapshot.task.current_run_id,task.current_run_id)
+ assert.equal(publishMaterialPayload(snapshot).parent_candidate_id,task.candidate_id)
+ await assert.rejects(bindMaterialPublication(returned,head,body,'model_tools'))
+ await assert.rejects(bindMaterialPublication({...returned,parent_id:'team'},head,body,'model'))
+})
+test('other stopped runs terminal tasks and missing execution metadata cannot publish',async()=>{
+ for(const change of[{status:'blocked',waiting_reason:'model_outcome_unknown'},{status:'succeeded'},{status:'failed'},{status:'cancelled'},{status:'running'},{candidate_id:undefined},{current_run_id:undefined},{attempt_count:undefined}]){assert.ok(publicationBlockReason({...task,...change}));await assert.rejects(bindMaterialPublication({...task,...change},head,body))}
 })

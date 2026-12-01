@@ -124,6 +124,7 @@ func scrubConfigurationProbeCandidateTx(ctx context.Context, tx pgx.Tx, org, tas
 	if err != nil {
 		return err
 	}
+	c.OutputLimitReached = false
 	c.Text, c.ProviderRequestID, c.ToolCalls = configurationProbeSafeText, "", nil
 	return nil
 }

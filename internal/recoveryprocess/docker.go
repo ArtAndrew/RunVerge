@@ -87,7 +87,9 @@ type inspect struct {
 	}
 	HostConfig *struct {
 		Privileged, AutoRemove, ReadonlyRootfs                           bool
+		PublishAllPorts                                                  bool
 		PidMode, IpcMode, UTSMode, UsernsMode, CgroupnsMode, NetworkMode string
+		PortBindings                                                     map[string]json.RawMessage
 		CapAdd, CapDrop, VolumesFrom, DeviceCgroupRules                  []string
 		Dns, DnsSearch, DnsOptions, ExtraHosts, Links                    []string
 		Devices, DeviceRequests                                          []json.RawMessage
@@ -100,6 +102,7 @@ type inspect struct {
 		Status                            string
 		Running, Paused, Restarting, Dead bool
 		Pid                               int
+		ExitCode                          int
 		StartedAt                         string
 	}
 	NetworkSettings struct {
@@ -201,19 +204,35 @@ func (c *Client) container(ctx context.Context, id, project string) (inspect, er
 	}
 	l, h, s := row.Config.Labels, row.HostConfig, row.State
 	service := l["com.docker.compose.service"]
-	if l["com.docker.compose.project"] != project || !slices.Contains([]string{"api", "worker", "db", "migrate", "admin"}, service) || l["com.docker.swarm.service.id"] != "" || h.Privileged || h.AutoRemove || len(h.CapAdd) > 0 || len(h.DeviceCgroupRules) > 0 || len(h.Devices) > 0 || len(h.DeviceRequests) > 0 || len(h.VolumesFrom) > 0 || h.PidMode != "" || h.UTSMode != "" || (h.UsernsMode != "" && h.UsernsMode != "private") || (h.IpcMode != "" && h.IpcMode != "private") || h.CgroupnsMode == "host" || h.NetworkMode == "host" || strings.HasPrefix(h.NetworkMode, "container:") {
+	if l["com.docker.compose.project"] != project || !knownService(service) || l["com.docker.swarm.service.id"] != "" || h.Privileged || h.AutoRemove || len(h.CapAdd) > 0 || len(h.DeviceCgroupRules) > 0 || len(h.Devices) > 0 || len(h.DeviceRequests) > 0 || len(h.VolumesFrom) > 0 || h.PidMode != "" || h.UTSMode != "" || (h.UsernsMode != "" && h.UsernsMode != "private") || (h.IpcMode != "" && h.IpcMode != "private") || h.CgroupnsMode == "host" || h.NetworkMode == "host" {
+		return inspect{}, ErrProfile
+	}
+	if peer, shared := strings.CutPrefix(h.NetworkMode, "container:"); shared && (service != "worker" || !fullID.MatchString(peer)) {
 		return inspect{}, ErrProfile
 	}
 	if !slices.Contains([]string{"no", "always", "unless-stopped", "on-failure"}, h.RestartPolicy.Name) || s.Dead || s.Paused || s.Restarting || !slices.Contains([]string{"created", "running", "exited"}, s.Status) {
 		return inspect{}, ErrProfile
 	}
-	if service != "db" && (row.Config.User != "10001:10001" || !h.ReadonlyRootfs || !slices.Contains(h.CapDrop, "ALL")) {
+	user := "10001:10001"
+	if service == "model-fetch" {
+		user = "0:0"
+	}
+	if service != "db" && (row.Config.User != user || !h.ReadonlyRootfs || !slices.Contains(h.CapDrop, "ALL")) {
 		return inspect{}, ErrProfile
 	}
+	modelService := service == "model" || service == "model-fetch"
+	if modelService && !validLocalModelContainer(row, project, service) {
+		return inspect{}, ErrProfile
+	}
+	organizationAPI := service == "api" && organizationHTTPSCommand(row.Config.Cmd)
+	identityMounted := false
+	modelMounted, fetchScriptMounted := false, false
 	for _, m := range row.Mounts {
 		switch m.Type {
 		case "volume":
-			if !((service == "db" && m.Destination == "/var/lib/postgresql") || (service == "admin" && m.Destination == "/state")) || m.Name == "" {
+			documentKeys := service == "worker" && m.Destination == "/state" && !m.RW && m.Name == project+"_document_keys"
+			localWeights := modelService && m.Destination == "/models"
+			if !((service == "db" && m.Destination == "/var/lib/postgresql") || (service == "admin" && m.Destination == "/state") || localWeights || documentKeys) || m.Name == "" {
 				return inspect{}, ErrProfile
 			}
 			var v struct {
@@ -224,7 +243,36 @@ func (c *Client) container(ctx context.Context, id, project string) (inspect, er
 			if c.call(ctx, "GET", "/volumes/"+url.PathEscape(m.Name), nil, &v, 200) != nil || v.Name != m.Name || v.Driver != "local" || v.Scope != "local" || len(v.Options) != 0 || v.Labels["com.docker.compose.project"] != project {
 				return inspect{}, ErrProfile
 			}
+			if (v.Labels["com.docker.compose.volume"] == "document_keys" || m.Name == project+"_document_keys") && !(documentKeys && v.Labels["com.docker.compose.volume"] == "document_keys") {
+				return inspect{}, ErrProfile
+			}
+			if localWeights {
+				if modelMounted || m.RW != (service == "model-fetch") || v.Labels["com.docker.compose.volume"] != "model" {
+					return inspect{}, ErrProfile
+				}
+				modelMounted = true
+			}
 		case "bind":
+			if organizationAPI && m.Destination == "/run/runverge/identity" {
+				if identityMounted || m.RW || !filepath.IsAbs(m.Source) || filepath.Clean(m.Source) != m.Source {
+					return inspect{}, ErrProfile
+				}
+				directory, err := os.Lstat(m.Source)
+				if err != nil || !directory.IsDir() || directory.Mode().Perm()&0077 != 0 {
+					return inspect{}, ErrProfile
+				}
+				identityMounted = true
+				continue
+			}
+			if service == "model-fetch" && m.Destination == "/pilot/model.sh" {
+				file, err := os.Lstat(m.Source)
+				if fetchScriptMounted || m.RW || !filepath.IsAbs(m.Source) || filepath.Clean(m.Source) != m.Source ||
+					filepath.Base(m.Source) != "pilot-model.sh" || err != nil || !file.Mode().IsRegular() || file.Mode().Perm()&0022 != 0 {
+					return inspect{}, ErrProfile
+				}
+				fetchScriptMounted = true
+				continue
+			}
 			if service != "db" || m.RW || !slices.Contains([]string{"/docker-entrypoint-initdb.d/10-runtime.sql", "/docker-entrypoint-initdb.d/20-profile.sh", "/usr/local/bin/runverge-db-healthcheck"}, m.Destination) {
 				return inspect{}, ErrProfile
 			}
@@ -233,15 +281,32 @@ func (c *Client) container(ctx context.Context, id, project string) (inspect, er
 				return inspect{}, ErrProfile
 			}
 		case "tmpfs":
-			if service == "db" || m.Destination != "/tmp" {
+			if service == "db" || modelService || m.Destination != "/tmp" {
 				return inspect{}, ErrProfile
 			}
 		default:
 			return inspect{}, ErrProfile
 		}
 	}
+	if (organizationAPI && !identityMounted) || (modelService && !modelMounted) || (service == "model-fetch" && !fetchScriptMounted) {
+		return inspect{}, ErrProfile
+	}
 	return row, nil
 }
+
+func knownService(service string) bool {
+	return slices.Contains([]string{"api", "worker", "db", "migrate", "admin", "model", "model-fetch"}, service)
+}
+
+func organizationHTTPSCommand(cmd []string) bool {
+	return slices.Equal(cmd, []string{
+		"serve", "--container-https", "--listen", "0.0.0.0:8443",
+		"--oidc-config", "/run/runverge/identity/oidc.json",
+		"--tls-cert", "/run/runverge/identity/tls.crt",
+		"--tls-key", "/run/runverge/identity/tls.key",
+	})
+}
+
 func identity(r inspect) Container {
 	return Container{r.ID, r.Name, r.Config.Labels["com.docker.compose.service"], r.Created, r.Image, r.State.StartedAt, r.RestartCount}
 }
@@ -257,13 +322,14 @@ func valid(p Intent) bool {
 	last := ""
 	counts := map[string]int{}
 	for _, r := range p.Containers {
-		if !fullID.MatchString(r.ID) || r.ID <= last {
+		if !fullID.MatchString(r.ID) || r.ID <= last || !knownService(r.Service) {
 			return false
 		}
 		last = r.ID
 		counts[r.Service]++
 	}
-	return counts["db"] == 1 && counts["api"] == 1 && counts["worker"] >= 1
+	return counts["db"] == 1 && counts["api"] == 1 && counts["worker"] >= 1 &&
+		counts["model"] == counts["model-fetch"] && counts["model"] <= 1
 }
 func (c *Client) Plan(ctx context.Context, project string) (Intent, error) {
 	var zero Intent
@@ -306,6 +372,8 @@ func (c *Client) Inspect(ctx context.Context, p Intent) (Observation, error) {
 		return zero, ErrProfile
 	}
 	o := Observation{OperationID: p.OperationID, Project: p.Project, ProjectProcessesStopped: true}
+	var model, fetchVolume, modelVolume string
+	var workerNetworks []string
 	for i, bound := range p.Containers {
 		if ids[i] != bound.ID {
 			return zero, ErrProfile
@@ -315,8 +383,24 @@ func (c *Client) Inspect(ctx context.Context, p Intent) (Observation, error) {
 			return zero, ErrProfile
 		}
 		s := state(r)
+		switch bound.Service {
+		case "worker":
+			workerNetworks = append(workerNetworks, r.HostConfig.NetworkMode)
+		case "model":
+			model, modelVolume = r.ID, localModelVolume(r)
+		case "model-fetch":
+			fetchVolume = localModelVolume(r)
+		}
 		o.Containers = append(o.Containers, s)
 		o.ProjectProcessesStopped = o.ProjectProcessesStopped && s.Stopped
+	}
+	if modelVolume != fetchVolume {
+		return zero, ErrProfile
+	}
+	for _, networkMode := range workerNetworks {
+		if model == "" && strings.HasPrefix(networkMode, "container:") || model != "" && networkMode != "container:"+model {
+			return zero, ErrProfile
+		}
 	}
 	// Recheck the full inventory and daemon after observing individual processes.
 	again, e := c.ids(ctx, p.Project)
@@ -368,7 +452,7 @@ func (c *Client) stop(ctx context.Context, p Intent, keepDatabase bool) (Observa
 	}
 	// Stop application processes first and PostgreSQL last. No graceful window:
 	// this is a recovery stop, not a normal restart with task draining.
-	for _, service := range []string{"worker", "api", "admin", "migrate", "db"} {
+	for _, service := range []string{"worker", "api", "admin", "migrate", "model", "model-fetch", "db"} {
 		if keepDatabase && service == "db" {
 			continue
 		}

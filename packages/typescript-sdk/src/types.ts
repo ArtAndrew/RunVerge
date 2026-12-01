@@ -229,6 +229,7 @@ export interface CostReport {
 }
 
 export interface Agent {
+  readonly output_format?: "supplier_comparison_v1";
   team?: TeamDefinition;
   /** Server-pinned public definitions; createAgent accepts only tools IDs. */
   readonly model_tools?: readonly ModelToolDefinition[];
@@ -331,11 +332,14 @@ export interface CreateTaskInput {
   executionTimeoutSeconds?: number;
   goal: string;
   agentId: string;
+  /** Use this published version. Omit to select the latest published version. */
+  agentVersion?: number;
   /** Integer millionths of USD, bounded by the admission policy (1e12). */
   budgetMicrousd: number;
 }
 
 export interface CreateAgentInput {
+  outputFormat?: "supplier_comparison_v1";
   team?: TeamDefinition;
   name: string;
   instructions: string;
@@ -551,6 +555,7 @@ export interface OrganizationMember {
 export interface MembershipCapabilities {
   organization_id: string; can_create_members: boolean;
   assignable_roles: MembershipRole[]; self_management_allowed: false;
+  sso_enrollment_issuer?: string;
   [field: string]: unknown;
 }
 export interface MembershipAuditState {

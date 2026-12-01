@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: Elastic-2.0
+# The admitted PostgreSQL database is maintained separately.
+services:
+  db:
+    profiles: [local-database]
+  migrate:
+    profiles: [local-database]
+  admin:
+    profiles: !override [local-database]
+  api:
+    depends_on: !reset {}
+    env_file: !override
+      - ${RUNVERGE_PRIVATE_DIR:-./private}/recovery-runtime.env
+    volumes:
+      - type: bind
+        source: ${RUNVERGE_PRIVATE_DIR:-./private}/recovery-ca.pem
+        target: /run/runverge/recovery/ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
+  worker:
+    env_file: !override
+      - ${RUNVERGE_PRIVATE_DIR:-./private}/recovery-runtime.env
+      - ${RUNVERGE_MODEL_ENV_FILE:-${RUNVERGE_PRIVATE_DIR:-./private}/model.env}
+    volumes:
+      - type: bind
+        source: ${RUNVERGE_PRIVATE_DIR:-./private}/recovery-ca.pem
+        target: /run/runverge/recovery/ca.pem
+        read_only: true
+        bind:
+          create_host_path: false

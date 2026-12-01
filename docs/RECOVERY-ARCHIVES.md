@@ -5,10 +5,16 @@ backup and import it into a new, held target. They are not included in the
 published alpha.6 package. Use synthetic data for evaluation. The target stays
 closed to ordinary logins and workers; completing an import does not resume work.
 
-The candidate imports archives from its current trusted schema (SQL031) or the
-explicitly recognized SQL023 through SQL030 profiles. New live exports require
-the current schema; compatibility applies to saved archives. The receipt retains
-the source identity and schema. Import independently checks the target against SQL031. Arbitrary
+For a standard Linux organization deployment, the
+[Compose guide](ORGANIZATION-COMPOSE.md#restore-a-pre-upgrade-backup-for-inspection)
+uses the installed images and project names to create and restore a
+pre-upgrade backup.
+
+The candidate imports archives from its current trusted schema (SQL032) or the
+explicitly recognized SQL023 through SQL031 profiles. Regular live backups require
+the current schema. The bound Linux shutdown can also capture an alpha.8 source
+after validating the exact SQL031 migration history and database catalogue. The receipt retains
+the source identity and schema. Import independently checks the target against SQL032. Arbitrary
 older schemas and alpha.6/SQL022 archives are not accepted. This compatibility
 path passed the bounded checks in [evidence recovery](RECOVERY-EVIDENCE.md);
 it is not a supported release upgrade.

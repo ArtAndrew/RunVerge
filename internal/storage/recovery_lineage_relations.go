@@ -36,8 +36,10 @@ func validateRecoveryLineageRelations(ctx context.Context, tx pgx.Tx, schema str
 	if err := query(`SELECT count(*)=1 AND COALESCE(bool_and(target_installation_id=$1 AND restore_id=$2 AND source_id=$3 AND snapshot_sha256=$4),false) FROM $S$.recovery_import_receipts`, expected.InstallationID, expected.RestoreID, expected.ImportedSourceID, expected.ImportedSnapshotSHA256); err != nil {
 		return err
 	}
-	admitted := expected.Profile == recoveryLineageAdmittedProfile
-	finance := admitted || expected.Profile == "sql030-current-generation-v1" || expected.Profile == "sql031-current-generation-v1"
+	admitted := recoveryLineageIsAdmitted(expected.Profile)
+	finance := admitted || expected.Profile == "sql030-current-generation-v1" || expected.Profile == "sql031-current-generation-v1" ||
+		expected.Profile == "sql032-current-generation-v1" || expected.Profile == "sql033-current-generation-v1" ||
+		expected.Profile == "sql034-current-generation-v1" || expected.Profile == "sql035-current-generation-v1"
 	if err := query(`SELECT count(*)<=1 AND COALESCE(bool_and($1 AND e.evidence_cut_at=r.cut_at AND
  e.evidence_snapshot_sha256=r.snapshot_sha256 AND e.evidence_schema_sha256=r.schema_sha256 AND
  e.report->>'profile' IS NOT DISTINCT FROM 'retired-handoff-usage-anchor-v1' AND

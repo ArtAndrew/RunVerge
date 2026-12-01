@@ -1,5 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Agent Platform Python SDK
+# RunVerge Python SDK
+
+[0.14.0-dev.beta1-organization.15](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15). For a runnable client, see the [Python example](../../examples/python/README.md).
 
 API0.14 model metadata exposes `accounting_mode` (`metered` or
 `operator_unmetered_local`) and input/output/request-time bounds. A local zero
@@ -403,10 +405,11 @@ proposed = client.publish_material(
 Saving is separate from publication and acceptance. Draft content can be empty
 or unfinished JSON. Publication requires nonblank content and valid JSON when
 its media type is `application/json`; the server checks the stored version.
-A publication proposes a candidate while the task is waiting for a decision.
-It neither starts a model attempt nor accepts the result, and preserves cost
-holds. Team review retains its original immutable basis; edited prose is not a
-new authoritative team manifest. `TaskCandidate` exposes optional
+A publication proposes a candidate for a draft in review or a returned root
+task. For a returned draft, supply its current task version and candidate ID.
+The named reviewer carries forward to the edited version. The original run,
+decisions, team basis and cost holds are retained. Review the proposed version
+using its exact candidate and artifact IDs. `TaskCandidate` exposes optional
 `parent_candidate_id`, `review_basis_candidate_id`, `material_id`,
 `material_version`, and `published_by` metadata.
 

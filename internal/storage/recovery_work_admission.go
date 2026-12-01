@@ -43,12 +43,21 @@ type RecoveryWorkOwner struct {
 	OIDCSubject    string `json:"oidc_subject,omitempty"`
 }
 
+type RecoveryWorkMember struct {
+	OrganizationID string `json:"organization_id"`
+	PrincipalID    string `json:"principal_id"`
+	DisplayName    string `json:"display_name"`
+	OIDCIssuer     string `json:"oidc_issuer"`
+	OIDCSubject    string `json:"oidc_subject"`
+}
+
 type RecoveryWorkAdmissionRequest struct {
-	ActivationID       string              `json:"activation_id"`
-	TargetReviewSHA256 string              `json:"target_review_sha256"`
-	OperatorReference  string              `json:"operator_reference"`
-	Owners             []RecoveryWorkOwner `json:"owners"`
-	RuntimeVerifier    string              `json:"runtime_verifier"`
+	ActivationID       string               `json:"activation_id"`
+	TargetReviewSHA256 string               `json:"target_review_sha256"`
+	OperatorReference  string               `json:"operator_reference"`
+	Owners             []RecoveryWorkOwner  `json:"owners"`
+	RuntimeVerifier    string               `json:"runtime_verifier"`
+	Members            []RecoveryWorkMember `json:"members,omitempty"`
 }
 
 type RecoveryWorkAdmission struct {
@@ -130,36 +139,57 @@ func (r RecoveryHandoffTargetReview) SHA256() string { return digestValue(r) }
 
 func (r RecoveryWorkAdmissionRequest) Valid() bool {
 	if !recoveryActivationID.MatchString(r.ActivationID) || !validDigest(r.TargetReviewSHA256) || !validText(r.OperatorReference, 128) ||
-		len(r.Owners) < 1 || len(r.Owners) > 64 || !recoveryWorkVerifier.MatchString(r.RuntimeVerifier) {
+		len(r.Owners) < 1 || len(r.Owners) > 64 || len(r.Members) > 512 || !recoveryWorkVerifier.MatchString(r.RuntimeVerifier) {
 		return false
 	}
-	previous := ""
 	identities := make(map[[2]string]string)
-	principals := make(map[string]RecoveryWorkOwner)
-	for _, o := range r.Owners {
-		if !validText(o.OrganizationID, 128) || o.OrganizationID <= previous || !recoveryWorkPrincipal.MatchString(o.PrincipalID) || !validText(o.DisplayName, 120) {
+	principals := make(map[string][3]string)
+	recordPrincipal := func(id, name, issuer, subject string) bool {
+		if !recoveryWorkPrincipal.MatchString(id) || !validText(name, 120) {
 			return false
 		}
-		if o.TokenSHA256 != "" {
-			if !validDigest(o.TokenSHA256) || o.OIDCIssuer != "" || o.OIDCSubject != "" {
+		if issuer != "" || subject != "" {
+			key := [2]string{issuer, subject}
+			if !validText(issuer, 512) || !validText(subject, 256) || !validOIDCIdentity(issuer, subject) ||
+				(identities[key] != "" && identities[key] != id) {
 				return false
 			}
-		} else {
-			if !validText(o.OIDCIssuer, 512) || !validText(o.OIDCSubject, 256) || !validOIDCIdentity(o.OIDCIssuer, o.OIDCSubject) {
-				return false
-			}
-			key := [2]string{o.OIDCIssuer, o.OIDCSubject}
-			if id := identities[key]; id != "" && id != o.PrincipalID {
-				return false
-			}
-			identities[key] = o.PrincipalID
+			identities[key] = id
 		}
-		if p, exists := principals[o.PrincipalID]; exists &&
-			(o.TokenSHA256 != "" || p.TokenSHA256 != "" || p.OIDCIssuer != o.OIDCIssuer || p.OIDCSubject != o.OIDCSubject || p.DisplayName != o.DisplayName) {
+		identity := [3]string{issuer, subject, name}
+		if prior, exists := principals[id]; exists && (issuer == "" || prior != identity) {
 			return false
 		}
-		principals[o.PrincipalID] = o
-		previous = o.OrganizationID
+		principals[id] = identity
+		return true
+	}
+	ownerByOrg := make(map[string]string, len(r.Owners))
+	previous := ""
+	for _, owner := range r.Owners {
+		if !validText(owner.OrganizationID, 128) || owner.OrganizationID <= previous ||
+			!recordPrincipal(owner.PrincipalID, owner.DisplayName, owner.OIDCIssuer, owner.OIDCSubject) {
+			return false
+		}
+		if owner.TokenSHA256 != "" {
+			if !validDigest(owner.TokenSHA256) || owner.OIDCIssuer != "" || owner.OIDCSubject != "" {
+				return false
+			}
+		} else if owner.OIDCIssuer == "" {
+			return false
+		}
+		ownerByOrg[owner.OrganizationID] = owner.PrincipalID
+		previous = owner.OrganizationID
+	}
+	var last RecoveryWorkMember
+	for _, member := range r.Members {
+		owner := ownerByOrg[member.OrganizationID]
+		if owner == "" || owner == member.PrincipalID || member.OIDCIssuer == "" ||
+			member.OrganizationID < last.OrganizationID ||
+			(member.OrganizationID == last.OrganizationID && member.PrincipalID <= last.PrincipalID) ||
+			!recordPrincipal(member.PrincipalID, member.DisplayName, member.OIDCIssuer, member.OIDCSubject) {
+			return false
+		}
+		last = member
 	}
 	return true
 }
@@ -223,6 +253,16 @@ func commitRecoveryWorkAdmission(ctx context.Context, tx pgx.Tx) error {
 // same gate. An absent receipt is conclusive only on the exact still-closed
 // target. The original request commitment remains valid after credential rotation.
 func (s *Store) InspectRecoveryWorkAdmission(ctx context.Context, spec RecoveryTargetSpec, request RecoveryWorkAdmissionRequest) (RecoveryWorkInspection, error) {
+	return s.inspectRecoveryWorkAdmission(ctx, spec, request, false)
+}
+
+// PrepareRecoveryWorkRuntime makes the transient OIDC tables available to the
+// exact admitted role, including roles created before those grants were added.
+func (s *Store) PrepareRecoveryWorkRuntime(ctx context.Context, spec RecoveryTargetSpec, request RecoveryWorkAdmissionRequest) (RecoveryWorkInspection, error) {
+	return s.inspectRecoveryWorkAdmission(ctx, spec, request, true)
+}
+
+func (s *Store) inspectRecoveryWorkAdmission(ctx context.Context, spec RecoveryTargetSpec, request RecoveryWorkAdmissionRequest, prepare bool) (RecoveryWorkInspection, error) {
 	var empty RecoveryWorkInspection
 	if !request.Valid() || s.recoveryProvision == nil || s.recoveryProvision.intent.WALTimeline == "" {
 		return empty, ErrRecoveryWorkAdmission
@@ -234,7 +274,11 @@ func (s *Store) InspectRecoveryWorkAdmission(ctx context.Context, spec RecoveryT
 		return empty, ErrRecoveryWorkAdmission
 	}
 	defer conn.Release()
-	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted, AccessMode: pgx.ReadOnly})
+	access := pgx.ReadOnly
+	if prepare {
+		access = pgx.ReadWrite
+	}
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted, AccessMode: access})
 	if err != nil {
 		return empty, ErrRecoveryWorkAdmission
 	}
@@ -249,10 +293,11 @@ func (s *Store) InspectRecoveryWorkAdmission(ctx context.Context, spec RecoveryT
 	}
 	result := RecoveryWorkInspection{State: "not_recorded", RequestSHA: request.SHA256()}
 	var admission RecoveryWorkAdmission
+	var runtimeOID uint32
 	var importSHA string
-	err = tx.QueryRow(ctx, `SELECT activation_id,target_installation_id,restore_id,database_oid,runtime_role,organizations,review_sha256,
+	err = tx.QueryRow(ctx, `SELECT activation_id,target_installation_id,restore_id,database_oid,runtime_role,runtime_role_oid,organizations,review_sha256,
 	 request_sha256,admitted_at,import_receipt_sha256 FROM `+pgx.Identifier{s.runtimeSchema, "recovery_work_admissions"}.Sanitize()).
-		Scan(&admission.ActivationID, &admission.TargetInstallationID, &admission.RestoreID, &admission.DatabaseOID, &admission.RuntimeRole, &admission.Organizations,
+		Scan(&admission.ActivationID, &admission.TargetInstallationID, &admission.RestoreID, &admission.DatabaseOID, &admission.RuntimeRole, &runtimeOID, &admission.Organizations,
 			&admission.ReviewSHA256, &admission.RequestSHA256, &admission.AdmittedAt, &importSHA)
 	if errors.Is(err, pgx.ErrNoRows) {
 		var stillClosed bool
@@ -270,6 +315,21 @@ func (s *Store) InspectRecoveryWorkAdmission(ctx context.Context, spec RecoveryT
 			return empty, ErrRecoveryWorkAdmission
 		}
 		result.State, result.Admission = "recorded", &admission
+	}
+	if prepare && result.Admission != nil {
+		var boundRole bool
+		if s.runtimeSchema != "public" || tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_roles
+		 WHERE oid=$1 AND rolname=$2 AND rolcanlogin AND NOT pg_catalog.has_schema_privilege(oid,'public','CREATE'))`,
+			runtimeOID, admission.RuntimeRole).Scan(&boundRole) != nil || !boundRole {
+			return empty, ErrRecoveryWorkAdmission
+		}
+		if err = grantRecoveryOIDCSessionAccess(ctx, tx, admission.RuntimeRole); err != nil {
+			return empty, err
+		}
+		if err = commitRecoveryWorkAdmission(ctx, tx); err != nil {
+			return empty, err
+		}
+		return result, nil
 	}
 	if err = tx.Rollback(ctx); err != nil {
 		return empty, ErrRecoveryWorkAdmission
@@ -306,8 +366,8 @@ func (s *Store) prepareRecoveryWorkAdmissionTx(ctx context.Context, tx pgx.Tx, s
 	if _, err := tx.Exec(ctx, "SET LOCAL synchronous_commit=on"); err != nil {
 		return empty, ErrRecoveryWorkAdmission
 	}
-	if err := s.installRecoveryWorkOwnersTx(ctx, tx, request.Owners); err != nil {
-		return empty, fmt.Errorf("%w (fresh owners)", err)
+	if err := s.installRecoveryWorkPrincipalsTx(ctx, tx, request); err != nil {
+		return empty, fmt.Errorf("%w (fresh memberships)", err)
 	}
 	role, oid, err := s.createRecoveryRuntimeTx(ctx, tx, request.RuntimeVerifier)
 	if err != nil {
@@ -334,7 +394,7 @@ func (s *Store) prepareRecoveryWorkAdmissionTx(ctx context.Context, tx pgx.Tx, s
 	return admission, nil
 }
 
-func (s *Store) installRecoveryWorkOwnersTx(ctx context.Context, tx pgx.Tx, owners []RecoveryWorkOwner) error {
+func (s *Store) installRecoveryWorkPrincipalsTx(ctx context.Context, tx pgx.Tx, request RecoveryWorkAdmissionRequest) error {
 	q := func(name string) string { return pgx.Identifier{s.runtimeSchema, name}.Sanitize() }
 	// IAM triggers predate the recovery operator transaction's restricted
 	// path. Resolve their relations in the catalog-verified application schema.
@@ -350,21 +410,28 @@ func (s *Store) installRecoveryWorkOwnersTx(ctx context.Context, tx pgx.Tx, owne
 		}
 	}
 	created := make(map[string]bool)
-	for _, owner := range owners {
+	createMembership := func(org, principal, name, role, oidcIssuer string) (bool, error) {
 		var mode, issuer string
-		if tx.QueryRow(ctx, "SELECT q.mode,COALESCE(q.oidc_issuer,'') FROM "+q("organization_login_policies")+" q JOIN "+q("organizations")+" o ON o.id=q.organization_id WHERE o.active AND o.id=$1", owner.OrganizationID).Scan(&mode, &issuer) != nil ||
-			(owner.TokenSHA256 != "" && mode != "mixed") || (owner.TokenSHA256 == "" && mode == "oidc_required" && issuer != owner.OIDCIssuer) {
-			return ErrRecoveryWorkAdmission
+		if tx.QueryRow(ctx, "SELECT q.mode,COALESCE(q.oidc_issuer,'') FROM "+q("organization_login_policies")+" q JOIN "+q("organizations")+" o ON o.id=q.organization_id WHERE o.active AND o.id=$1", org).Scan(&mode, &issuer) != nil ||
+			(mode != "mixed" && (mode != "oidc_required" || oidcIssuer == "" || issuer != oidcIssuer)) {
+			return false, ErrRecoveryWorkAdmission
 		}
-		first := !created[owner.PrincipalID]
+		first := !created[principal]
 		if first {
-			if _, err := tx.Exec(ctx, "INSERT INTO "+q("principals")+"(id,name) VALUES($1,$2)", owner.PrincipalID, owner.DisplayName); err != nil {
-				return ErrRecoveryWorkAdmission
+			if _, err := tx.Exec(ctx, "INSERT INTO "+q("principals")+"(id,name) VALUES($1,$2)", principal, name); err != nil {
+				return false, ErrRecoveryWorkAdmission
 			}
-			created[owner.PrincipalID] = true
+			created[principal] = true
 		}
-		if _, err := tx.Exec(ctx, "INSERT INTO "+q("memberships")+"(organization_id,principal_id,role) VALUES($1,$2,'owner')", owner.OrganizationID, owner.PrincipalID); err != nil {
-			return ErrRecoveryWorkAdmission
+		if _, err := tx.Exec(ctx, "INSERT INTO "+q("memberships")+"(organization_id,principal_id,role) VALUES($1,$2,$3)", org, principal, role); err != nil {
+			return false, ErrRecoveryWorkAdmission
+		}
+		return first, nil
+	}
+	for _, owner := range request.Owners {
+		first, err := createMembership(owner.OrganizationID, owner.PrincipalID, owner.DisplayName, "owner", owner.OIDCIssuer)
+		if err != nil {
+			return err
 		}
 		if owner.TokenSHA256 != "" {
 			if _, err := tx.Exec(ctx, "INSERT INTO "+q("access_tokens")+"(token_hash,principal_id,expires_at) VALUES($1,$2,pg_catalog.clock_timestamp()+interval '24 hours')", owner.TokenSHA256, owner.PrincipalID); err != nil {
@@ -375,6 +442,11 @@ func (s *Store) installRecoveryWorkOwnersTx(ctx context.Context, tx pgx.Tx, owne
 				q("identity_mappings")+" WHERE issuer=$1 AND subject=$2)", owner.OIDCIssuer, owner.OIDCSubject, owner.PrincipalID); err != nil {
 				return ErrRecoveryWorkAdmission
 			}
+		}
+	}
+	for _, member := range request.Members {
+		if _, err := createMembership(member.OrganizationID, member.PrincipalID, member.DisplayName, "member", member.OIDCIssuer); err != nil {
+			return err
 		}
 	}
 	if _, err := tx.Exec(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
@@ -394,19 +466,34 @@ func (s *Store) installRecoveryWorkOwnersTx(ctx context.Context, tx pgx.Tx, owne
 
 func (s *Store) installRecoveryOIDCRebindingsTx(ctx context.Context, tx pgx.Tx, request RecoveryWorkAdmissionRequest) error {
 	q := func(name string) string { return pgx.Identifier{s.runtimeSchema, name}.Sanitize() }
+	requiresHistory := make(map[string]bool, len(request.Members))
+	for _, member := range request.Members {
+		requiresHistory[member.PrincipalID] = true
+	}
 	seen := make(map[string]bool)
-	for _, owner := range request.Owners {
-		if owner.OIDCIssuer == "" || seen[owner.PrincipalID] {
-			continue
+	bind := func(org, principal, issuer, subject string) error {
+		if issuer == "" || seen[principal] {
+			return nil
 		}
-		seen[owner.PrincipalID] = true
-		if _, err := tx.Exec(ctx, "INSERT INTO "+q("recovery_oidc_rebindings")+`(issuer,subject,generation,organization_id,previous_principal_id,principal_id,activation_id)
+		seen[principal] = true
+		tag, err := tx.Exec(ctx, "INSERT INTO "+q("recovery_oidc_rebindings")+`(issuer,subject,generation,organization_id,previous_principal_id,principal_id,activation_id)
  SELECT i.issuer,i.subject,COALESCE(r.generation,0)+1,$4,COALESCE(r.principal_id,i.principal_id),$3,$5
  FROM `+q("identity_mappings")+` i LEFT JOIN LATERAL
  (SELECT generation,principal_id FROM `+q("recovery_oidc_rebindings")+` WHERE issuer=i.issuer AND subject=i.subject ORDER BY generation DESC LIMIT 1) r ON true
- WHERE i.issuer=$1 AND i.subject=$2 AND i.principal_id<>$3`, owner.OIDCIssuer, owner.OIDCSubject,
-			owner.PrincipalID, owner.OrganizationID, request.ActivationID); err != nil {
+ WHERE i.issuer=$1 AND i.subject=$2 AND i.principal_id<>$3`, issuer, subject, principal, org, request.ActivationID)
+		if err != nil || (requiresHistory[principal] && tag.RowsAffected() != 1) {
 			return ErrRecoveryWorkAdmission
+		}
+		return nil
+	}
+	for _, owner := range request.Owners {
+		if err := bind(owner.OrganizationID, owner.PrincipalID, owner.OIDCIssuer, owner.OIDCSubject); err != nil {
+			return err
+		}
+	}
+	for _, member := range request.Members {
+		if err := bind(member.OrganizationID, member.PrincipalID, member.OIDCIssuer, member.OIDCSubject); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -441,10 +528,22 @@ func (s *Store) createRecoveryRuntimeTx(ctx context.Context, tx pgx.Tx, verifier
 		"; GRANT USAGE,SELECT ON SEQUENCE public.credential_origin_sequence,public.events_sequence_seq TO "+role); err != nil {
 		return "", 0, ErrRecoveryWorkAdmission
 	}
+	if err = grantRecoveryOIDCSessionAccess(ctx, tx, name); err != nil {
+		return "", 0, err
+	}
 	var oid uint32
 	var canCreate bool
 	if tx.QueryRow(ctx, "SELECT oid,pg_catalog.has_schema_privilege(oid,'public','CREATE') FROM pg_catalog.pg_roles WHERE rolname=$1", name).Scan(&oid, &canCreate) != nil || oid == 0 || canCreate {
 		return "", 0, ErrRecoveryWorkAdmission
 	}
 	return name, oid, nil
+}
+
+func grantRecoveryOIDCSessionAccess(ctx context.Context, tx pgx.Tx, name string) error {
+	role := pgx.Identifier{name}.Sanitize()
+	if _, err := tx.Exec(ctx, "GRANT SELECT,INSERT ON TABLE public.oidc_browser_session_bindings TO "+role+
+		"; GRANT SELECT,INSERT,UPDATE,DELETE ON TABLE public.oidc_session_revocations TO "+role); err != nil {
+		return ErrRecoveryWorkAdmission
+	}
+	return nil
 }

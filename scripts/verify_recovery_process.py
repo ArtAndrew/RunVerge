@@ -19,6 +19,27 @@ from urllib.request import ProxyHandler, Request, build_opener
 import verify_recovery_usage
 
 
+def start_and_wait(command, compose, *services):
+    # Compose versions before start --wait still start the existing containers.
+    # Check those same containers explicitly, including each configured healthcheck.
+    command([*compose, 'start', *services])
+    identifiers = command([*compose, 'ps', '--all', '--quiet', *services]).split()
+    if not identifiers:
+        raise RuntimeError('Restarted fixture services have no containers')
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        containers = json.loads(command(['docker', 'inspect', *identifiers], timeout=15))
+        actual = {container['Config']['Labels'].get('com.docker.compose.service') for container in containers}
+        if actual != set(services):
+            raise RuntimeError('Restarted fixture containers do not match the selected services')
+        states = [container['State'] for container in containers]
+        if all(state['Running'] and (state.get('Health') or {}).get('Status', 'healthy') == 'healthy'
+               for state in states):
+            return
+        time.sleep(0.2)
+    raise RuntimeError('Restarted fixture services did not become ready')
+
+
 def verify(command, compose, env, root, project, database, runtime_url, image, progress):
     # The parent created this exact project and owns its cleanup. No saved host
     # settings, user project, real model, tokens or business payloads are used.
@@ -169,7 +190,8 @@ def verify(command, compose, env, root, project, database, runtime_url, image, p
 
     # Run the generic sender drill before permanent retirement so the original
     # fixture can still start normally for source binding and evidence capture.
-    command([*compose, 'start', '--wait', '--wait-timeout', '45', 'db', 'api', 'worker'])
+    progress('restart_source_after_explicit_shutdown')
+    start_and_wait(command, compose, 'db', 'api', 'worker')
     verify_source_binding(command, compose, env, root, project, database, api,
                           binary, runtime_url, image, progress)
 
@@ -433,7 +455,8 @@ def verify_retained_source_restart(command, compose, database, source_id, curren
 def verify_retired_source(command, compose, env, private, project, database, common,
                           maintenance, target_container, ports, image, cli, require, progress):
     """Retire the restarted owned source and consume exactly one held slot."""
-    command([*compose, 'start', '--wait', '--wait-timeout', '45', 'api', 'worker'])
+    progress('restart_source_before_retirement')
+    start_and_wait(command, compose, 'api', 'worker')
     intent, late = private / 'retired-source.json', private / 'retired-late-evidence'
     stopped = require(cli(['source-stop-plan', *common, '--out', str(intent), '--evidence-dir', str(late),
                            '--retire-to-config', str(maintenance)]), 'retirement-plan')

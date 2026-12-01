@@ -350,18 +350,87 @@ func (s *Store) RevokeIssuedServiceToken(ctx context.Context, hash, reason strin
 	if err != nil {
 		return err
 	}
-	if old.Revoked {
-		return tx.Commit(ctx)
-	}
-	if _, err = tx.Exec(ctx, "UPDATE service_credentials SET revoked=true WHERE organization_id=$1 AND id=$2", org, keyID); err != nil {
+	if err = revokeTrustedServiceKey(ctx, tx, old, reason); err != nil {
 		return err
 	}
-	v, err := loadServiceKeyTx(ctx, tx, org, id, keyID, false)
+	return tx.Commit(ctx)
+}
+
+func revokeTrustedServiceKey(ctx context.Context, tx pgx.Tx, old domain.ServiceKey, reason string) error {
+	if old.Revoked {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, "UPDATE service_credentials SET revoked=true WHERE organization_id=$1 AND id=$2", old.OrganizationID, old.ID); err != nil {
+		return err
+	}
+	v, err := loadServiceKeyTx(ctx, tx, old.OrganizationID, old.PrincipalID, old.ID, false)
 	if err != nil {
 		return err
 	}
 	before := serviceKeyAuditState(old)
-	if err = appendSecurityAuditTx(ctx, tx, org, "trusted_host", "", "service_key", keyID, id, "service_key.revoked", reason, &before, serviceKeyAuditState(v)); err != nil {
+	return appendSecurityAuditTx(ctx, tx, old.OrganizationID, "trusted_host", "", "service_key", old.ID, old.PrincipalID,
+		"service_key.revoked", reason, &before, serviceKeyAuditState(v))
+}
+
+func serviceKeyMatches(ctx context.Context, tx pgx.Tx, org, principal, key, hash string) error {
+	var matches bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM service_credentials
+		WHERE organization_id=$1 AND principal_id=$2 AND id=$3 AND token_hash=$4 AND role_ceiling='member')`,
+		org, principal, key, hash).Scan(&matches); err != nil {
+		return err
+	}
+	if !matches {
+		return domain.Forbidden
+	}
+	return nil
+}
+
+// CheckServiceKeyReference binds the on-disk token to its key ID even after
+// expiration, when an operator can still replace it.
+func (s *Store) CheckServiceKeyReference(ctx context.Context, org, principal, key, token string) error {
+	tx, err := s.beginRuntimeTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	return serviceKeyMatches(ctx, tx, org, principal, key, Hash([]byte(token)))
+}
+
+// RetireReplacedServiceKey checks current replacement authority and retires the
+// previous key under the same organization IAM lock and transaction.
+func (s *Store) RetireReplacedServiceKey(ctx context.Context, org, principal, previous, replacement, token string) error {
+	if previous == replacement {
+		return domain.Forbidden
+	}
+	hash := Hash([]byte(token))
+	tx, err := s.beginRuntime(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err = organizationIAMGate(ctx, tx, org); err != nil {
+		return err
+	}
+	if err = serviceKeyMatches(ctx, tx, org, principal, replacement, hash); err != nil {
+		return err
+	}
+	old, err := loadServiceKeyTx(ctx, tx, org, principal, previous, true)
+	if err != nil {
+		return err
+	}
+	if old.Revoked {
+		return tx.Commit(ctx)
+	}
+	p, err := authorizeTx(ctx, tx, domain.Principal{
+		OrganizationID: org, TokenHash: hash, CredentialKind: ServiceKeyCredential,
+	}, true)
+	if err != nil {
+		return err
+	}
+	if p.ID != principal || p.Kind != domain.PrincipalService || p.Role != "member" {
+		return domain.Forbidden
+	}
+	if err = revokeTrustedServiceKey(ctx, tx, old, "GitHub Actions intake key replaced"); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)

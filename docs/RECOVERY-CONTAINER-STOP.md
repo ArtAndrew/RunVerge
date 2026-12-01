@@ -103,6 +103,14 @@ window does not prove settlement of external work or full restoration.
 
 ## Bind shutdown to a selected backup and live installation
 
+The source can use the loopback Compose preview or the
+[organization HTTPS Compose profile](ORGANIZATION-COMPOSE.md). The HTTPS
+profile requires the documented API command and the private, read-only
+identity directory mounted at `/run/runverge/identity`.
+The three files mounted into PostgreSQL from `deploy/postgres` must be
+regular files without group or world write access. The Linux deployment
+bundle sets these permissions. Check them when unpacking a source archive.
+
 The new `source-stop-*` commands require this candidate's Compose API and workers,
 with the explicit `RUNVERGE_RECOVERY_CONTROL=container_v1` setting. Each PID1 runtime
 serves a read-only witness on a private Unix socket; it is not an HTTP API feature.
@@ -123,6 +131,17 @@ an exec that remains present or restarts a command to make the check pass. Stopp
 restart disabled. The operator must supply the runtime image ID from an independently
 trusted build/deployment record; do not copy it blindly from an untrusted plan.
 The host/Docker/exclusive-operator prerequisites above still apply.
+
+The [organization CPU model profile](ORGANIZATION-BUNDLE.md#run-the-bundled-cpu-model)
+includes the model server and completed download service in a local container
+shutdown. For a bound plan, each worker's database witness is checked against
+the shared network address of the model container. The Linux ARM64 rehearsal
+verified the encrypted backup, the live database witnesses, the final evidence
+capture and the signed stop of all six services. A separate held restore
+preserved both review decisions, including the one recorded after the first
+backup. The rehearsal used PostgreSQL 18.6 with UTF-8 encoding and locale
+`C`. Recovery checks the exact database locale alongside the definitions of
+the schema objects.
 
 ```sh
 platform recovery source-stop-plan \

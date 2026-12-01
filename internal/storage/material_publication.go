@@ -32,8 +32,10 @@ func (s *Store) PublishMaterial(ctx context.Context, p domain.Principal, taskID,
 		if task.Version != in.ExpectedTaskVersion || task.CandidateID != in.ParentCandidateID {
 			return nil, domain.Err("conflict", "Результат задачи изменился. Проверьте публикацию заново", 409)
 		}
-		if task.Status != "waiting_input" || !candidateWaitingReason(task.WaitingReason) {
-			return nil, domain.Err("invalid_transition", "Публикация возможна только вместо текущего результата, ожидающего решения", 409)
+		returned := task.Status == "blocked" && task.WaitingReason == "candidate_changes_requested" &&
+			task.ParentID == "" && task.AcceptedDecisionID == ""
+		if !returned && (task.Status != "waiting_input" || !candidateWaitingReason(task.WaitingReason)) {
+			return nil, domain.Err("invalid_transition", "Задача сейчас не принимает новые версии результата. Черновик можно сохранить отдельно.", 409)
 		}
 		if task.ParentID != "" {
 			var consumed bool
@@ -51,8 +53,8 @@ func (s *Store) PublishMaterial(ctx context.Context, p domain.Principal, taskID,
 		if parent.TaskID != taskID || parent.RunID != task.CurrentRunID {
 			return nil, domain.Err("conflict", "Исходный результат относится к другой попытке", 409)
 		}
-		var ready bool
-		if e = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM operations WHERE organization_id=$1 AND id=$2 AND run_id=$3 AND task_id=$4 AND status='blocked') AND NOT EXISTS(SELECT 1 FROM task_decisions WHERE organization_id=$1 AND candidate_id=$5)", p.OrganizationID, parent.OperationID, parent.RunID, taskID, parent.ID).Scan(&ready); e != nil {
+		ready, e := materialParentReviewableTx(ctx, tx, task, parent, returned)
+		if e != nil {
 			return nil, e
 		}
 		if !ready {
@@ -72,8 +74,8 @@ func (s *Store) PublishMaterial(ctx context.Context, p domain.Principal, taskID,
 		if m.HeadVersion != in.ExpectedMaterialVersion || m.HeadContentDigest != in.ContentDigest {
 			return nil, domain.Err("conflict", "Материал изменился. Проверьте точную версию перед публикацией", 409)
 		}
-		var content string
-		if e = tx.QueryRow(ctx, "SELECT content FROM material_revisions WHERE organization_id=$1 AND material_id=$2 AND version=$3", p.OrganizationID, id, m.HeadVersion).Scan(&content); e != nil {
+		var content, revisionAuthor string
+		if e = tx.QueryRow(ctx, "SELECT content,principal_id FROM material_revisions WHERE organization_id=$1 AND material_id=$2 AND version=$3", p.OrganizationID, id, m.HeadVersion).Scan(&content, &revisionAuthor); e != nil {
 			return nil, rowExists(e)
 		}
 		if Hash([]byte(content)) != in.ContentDigest {
@@ -96,8 +98,22 @@ func (s *Store) PublishMaterial(ctx context.Context, p domain.Principal, taskID,
 		if e != nil {
 			return nil, e
 		}
+		reviewer, e := taskNamedReviewerTx(ctx, tx, p.OrganizationID, taskID, parent.ID)
+		if e != nil {
+			return nil, e
+		}
+		if reviewer != "" && (reviewer == task.OwnerID || reviewer == p.ID || reviewer == revisionAuthor) {
+			return nil, domain.Err("invalid_transition", "Назначенный коллега не может проверять материал, который он редактировал или отправил", 409)
+		}
 		if e = currentActorTx(ctx, tx, p); e != nil {
 			return nil, e
+		}
+		if returned {
+			// The candidate guard requires a waiting task with the original
+			// predecessor. Both updates stay inside this publication transaction.
+			if _, e = tx.Exec(ctx, "UPDATE tasks SET status='waiting_input' WHERE organization_id=$1 AND id=$2", p.OrganizationID, taskID); e != nil {
+				return nil, e
+			}
 		}
 		artifactID, candidateID := domain.NewID("art"), domain.NewID("cand")
 		provenance := map[string]any{"adapter": "material:revision", "verified": false, "verification": "awaiting_authorized_decision", "material_id": id, "material_version": m.HeadVersion, "content_digest": in.ContentDigest, "parent_candidate_id": parent.ID, "review_basis_candidate_id": basis.ID, "published_by": p.ID}
@@ -108,11 +124,17 @@ func (s *Store) PublishMaterial(ctx context.Context, p domain.Principal, taskID,
  VALUES($1,$2,$3,$4,$5,$6,1,$7,'material',$8,$9,$10,$11,$12)`, p.OrganizationID, candidateID, taskID, parent.RunID, parent.OperationID, artifactID, in.ContentDigest, parent.ID, basis.ID, id, m.HeadVersion, p.ID); e != nil {
 			return nil, e
 		}
-		task, e = scanTask(tx.QueryRow(ctx, "UPDATE tasks SET candidate_id=$3,waiting_reason='material_candidate_pending',version=version+1,updated_at=clock_timestamp() WHERE organization_id=$1 AND id=$2 RETURNING "+taskColumns, p.OrganizationID, taskID, candidateID))
+		task, e = scanTask(tx.QueryRow(ctx, "UPDATE tasks SET status='waiting_input',candidate_id=$3,waiting_reason='material_candidate_pending',version=version+1,updated_at=clock_timestamp() WHERE organization_id=$1 AND id=$2 RETURNING "+taskColumns, p.OrganizationID, taskID, candidateID))
 		if e != nil {
 			return nil, e
 		}
-		return task, emit(ctx, tx, p.OrganizationID, taskID, "material.published", map[string]any{"material_id": id, "material_version": m.HeadVersion, "candidate_id": candidateID, "parent_candidate_id": parent.ID, "review_basis_candidate_id": basis.ID, "artifact_id": artifactID, "artifact_version": 1, "content_digest": in.ContentDigest, "published_by": p.ID, "new_run_created": false, "costs_unchanged": true})
+		if e = emit(ctx, tx, p.OrganizationID, taskID, "material.published", map[string]any{"material_id": id, "material_version": m.HeadVersion, "candidate_id": candidateID, "parent_candidate_id": parent.ID, "review_basis_candidate_id": basis.ID, "artifact_id": artifactID, "artifact_version": 1, "content_digest": in.ContentDigest, "published_by": p.ID, "new_run_created": false, "costs_unchanged": true}); e != nil {
+			return nil, e
+		}
+		if reviewer != "" {
+			return task, emitTaskReviewAssignment(ctx, tx, task, reviewer, p.ID)
+		}
+		return task, nil
 	})
 }
 

@@ -28,8 +28,9 @@ import (
 )
 
 type ownedHandoffOIDC struct {
-	oldSession oidcidentity.BrowserSession
-	orgs       [2]string
+	oldSession    oidcidentity.BrowserSession
+	memberSession oidcidentity.BrowserSession
+	orgs          [2]string
 }
 
 type ownedHandoffInvoices struct {
@@ -47,11 +48,11 @@ func TestRecoveryHandoffAuthorReviewExactLateTarget(t *testing.T) {
 	var lateReservation domain.Reservation
 	var offset domain.AccountingOutcome
 	var fixtureSource *Store
-	var oldPrincipal string
+	var oldPrincipal, oldOrg string
 	var oidc ownedHandoffOIDC
 	oldToken := domain.NewID("ap") + domain.NewID("key")
 	f := evidenceAuthorSetupWithMutations(t, func(s *Store) {
-		if err := s.Pool.QueryRow(ctx, "SELECT principal_id FROM memberships WHERE role='owner'").Scan(&oldPrincipal); err != nil {
+		if err := s.Pool.QueryRow(ctx, "SELECT principal_id,organization_id FROM memberships WHERE role='owner'").Scan(&oldPrincipal, &oldOrg); err != nil {
 			t.Fatal("historical principal unavailable", err)
 		}
 	}, func(s *Store) {
@@ -61,7 +62,16 @@ func TestRecoveryHandoffAuthorReviewExactLateTarget(t *testing.T) {
 		browser, oldSession, oidcRuntime := independentSecurityBrowser(t, s, first)
 		policy := independentSecurityPolicy(t, s, browser, oidcRuntime)
 		independentSecurityPolicyUpdate(t, s, browser, policy, "oidc_required", oldSession.Issuer, false, policy.MaxServiceKeyTTLSeconds, oidcRuntime)
-		oidc = ownedHandoffOIDC{oldSession, [2]string{first.OrganizationID, second.OrganizationID}}
+		member := domain.Principal{ID: domain.NewID("usr"), OrganizationID: first.OrganizationID, Role: "member"}
+		if _, err := s.Pool.Exec(ctx, "INSERT INTO principals(id,name) VALUES($1,'Historical SSO member')", member.ID); err != nil {
+			t.Fatal("historical member fixture failed", err)
+		}
+		if _, err := s.Pool.Exec(ctx, `INSERT INTO memberships(organization_id,principal_id,role,active)
+		 VALUES($1,$4,'member',true),($2,$4,'member',true),($3,$4,'member',false)`, first.OrganizationID, second.OrganizationID, oldOrg, member.ID); err != nil {
+			t.Fatal("historical organization grants failed", err)
+		}
+		_, memberSession, _ := independentSecurityBrowser(t, s, member)
+		oidc = ownedHandoffOIDC{oldSession: oldSession, memberSession: memberSession, orgs: [2]string{first.OrganizationID, second.OrganizationID}}
 		if _, err := s.Pool.Exec(ctx, "INSERT INTO access_tokens(token_hash,principal_id) VALUES($1,$2)", Hash([]byte(oldToken)), oldPrincipal); err != nil {
 			t.Fatal("historical credential fixture failed", err)
 		}
@@ -519,17 +529,35 @@ func verifyOwnedHandoffWork(t *testing.T, ctx context.Context, target *Store, sp
 	bearer := RecoveryWorkOwner{OrganizationID: f.oldOrg, PrincipalID: domain.NewID("usr"), DisplayName: "Restored owner", TokenSHA256: Hash([]byte(token))}
 	sso := RecoveryWorkOwner{PrincipalID: domain.NewID("usr"), DisplayName: "Restored SSO owner", OIDCIssuer: oidc.oldSession.Issuer, OIDCSubject: oidc.oldSession.Subject}
 	owners := []RecoveryWorkOwner{bearer}
+	member := RecoveryWorkMember{PrincipalID: domain.NewID("usr"), DisplayName: "Restored SSO member", OIDCIssuer: oidc.memberSession.Issuer, OIDCSubject: oidc.memberSession.Subject}
+	members := make([]RecoveryWorkMember, 0, len(oidc.orgs))
 	for _, org := range oidc.orgs {
 		sso.OrganizationID = org
 		owners = append(owners, sso)
+		member.OrganizationID = org
+		members = append(members, member)
 	}
 	sort.Slice(owners, func(i, j int) bool { return owners[i].OrganizationID < owners[j].OrganizationID })
+	sort.Slice(members, func(i, j int) bool { return members[i].OrganizationID < members[j].OrganizationID })
 	request := RecoveryWorkAdmissionRequest{
 		ActivationID: domain.NewID("activate"), TargetReviewSHA256: closed.SHA256(), OperatorReference: "Owned test cutover", RuntimeVerifier: verifier,
-		Owners: owners,
+		Owners: owners, Members: members,
 	}
 	role := recoveryRuntimeRoleName(spec.RestoreID)
 	var called bool
+	disallowedMember := request
+	member.OrganizationID = f.oldOrg
+	disallowedMember.Members = append(append([]RecoveryWorkMember(nil), members...), member)
+	sort.Slice(disallowedMember.Members, func(i, j int) bool {
+		return disallowedMember.Members[i].OrganizationID < disallowedMember.Members[j].OrganizationID
+	})
+	_, err = target.AdmitRecoveryWork(ctx, f.selected, f.late, link, spec, limits, peer, disallowedMember, func(context.Context) (recoveryarchive.CurrentRetiredSourceStop, error) {
+		called = true
+		return recoveryarchive.CurrentRetiredSourceStop{}, nil
+	})
+	if !errors.Is(err, ErrRecoveryWorkAdmission) || called {
+		t.Fatal("disabled membership reached the commit boundary", called, err)
+	}
 	_, err = target.AdmitRecoveryWork(ctx, f.selected, f.late, link, spec, limits, peer, request, func(context.Context) (recoveryarchive.CurrentRetiredSourceStop, error) {
 		called = true
 		return recoveryarchive.CurrentRetiredSourceStop{}, nil
@@ -543,9 +571,9 @@ func verifyOwnedHandoffWork(t *testing.T, ctx context.Context, target *Store, sp
 	var residue bool
 	if err = target.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM recovery_work_admissions)
 	 OR EXISTS(SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=$1)
-	 OR EXISTS(SELECT 1 FROM principals WHERE id=$2)
+	 OR EXISTS(SELECT 1 FROM principals WHERE id IN ($2,$3))
 	 OR NOT EXISTS(SELECT 1 FROM pg_catalog.pg_database WHERE datname=current_database() AND datconnlimit=0)`,
-		role, bearer.PrincipalID).Scan(&residue); err != nil || residue {
+		role, bearer.PrincipalID, member.PrincipalID).Scan(&residue); err != nil || residue {
 		t.Fatal("failed source observation left a partial activation", err)
 	}
 
@@ -619,11 +647,12 @@ func verifyOwnedHandoffWork(t *testing.T, ctx context.Context, target *Store, sp
 	if err != nil || p.ID != bearer.PrincipalID || p.Role != "owner" {
 		t.Fatal("the fresh owner could not authenticate", err)
 	}
-	p = verifyOwnedHandoffOIDC(t, ctx, runtimeStore, oidc, sso.PrincipalID, f.oldOrg)
+	p = verifyOwnedHandoffOIDC(t, ctx, runtimeStore, oidc.oldSession, oidc.orgs, sso.PrincipalID, "owner", f.oldOrg)
+	memberPrincipal := verifyOwnedHandoffOIDC(t, ctx, runtimeStore, oidc.memberSession, oidc.orgs, member.PrincipalID, "member", f.oldOrg)
 	if lease, err := runtimeStore.ClaimFixture(ctx, "restored-test-worker", time.Minute); err != nil || lease != nil {
 		t.Fatal("the first worker would pick up historical work", err)
 	}
-	got := completeOwnedHandoffTask(t, ctx, runtimeStore, p)
+	got := completeOwnedHandoffTask(t, ctx, runtimeStore, p, memberPrincipal)
 	if lease, err := runtimeStore.ClaimFixture(ctx, "restored-test-worker", time.Minute); err != nil || lease != nil {
 		t.Fatal("historical work appeared after the new task completed", err)
 	}
@@ -652,14 +681,14 @@ func verifyOwnedHandoffWork(t *testing.T, ctx context.Context, target *Store, sp
 		if err != nil || owner.ID != bearer.PrincipalID {
 			t.Fatal("could not authenticate the owner for interleaved work", err)
 		}
-		return completeOwnedHandoffTask(t, ctx, runtime, owner)
+		return completeOwnedHandoffTask(t, ctx, runtime, owner, owner)
 	}
 	return got, request, completeAnother
 }
 
-func completeOwnedHandoffTask(t *testing.T, ctx context.Context, runtime *Store, p domain.Principal) domain.Task {
+func completeOwnedHandoffTask(t *testing.T, ctx context.Context, runtime *Store, owner, p domain.Principal) domain.Task {
 	t.Helper()
-	a := agent(t, runtime, p)
+	a := agent(t, runtime, owner)
 	task := task(t, runtime, p, a)
 	lease, err := runtime.ClaimFixture(ctx, "restored-test-worker", time.Minute)
 	if err != nil || lease == nil || lease.TaskID != task.ID {
@@ -676,9 +705,8 @@ func completeOwnedHandoffTask(t *testing.T, ctx context.Context, runtime *Store,
 	return got
 }
 
-func verifyOwnedHandoffOIDC(t *testing.T, ctx context.Context, runtime *Store, oidc ownedHandoffOIDC, principal, deniedOrg string) domain.Principal {
+func verifyOwnedHandoffOIDC(t *testing.T, ctx context.Context, runtime *Store, old oidcidentity.BrowserSession, orgs [2]string, principal, role, deniedOrg string) domain.Principal {
 	t.Helper()
-	old := oidc.oldSession
 	if _, err := runtime.GetSession(ctx, old.TokenHash); !errors.Is(err, oidcidentity.ErrSessionInvalid) {
 		t.Fatal("historical browser session remained usable", err)
 	}
@@ -701,10 +729,10 @@ func verifyOwnedHandoffOIDC(t *testing.T, ctx context.Context, runtime *Store, o
 		t.Fatal("SSO session reached an organization outside its reviewed memberships", err)
 	}
 	var p domain.Principal
-	for _, org := range oidc.orgs {
+	for _, org := range orgs {
 		p, err = runtime.AuthenticateBrowserSession(ctx, fresh.TokenHash, org)
-		if err != nil || p.ID != principal || p.Role != "owner" {
-			t.Fatal("SSO owner could not use its reviewed membership", err)
+		if err != nil || p.ID != principal || p.Role != role {
+			t.Fatal("SSO principal could not use its reviewed membership", err)
 		}
 	}
 	replacement := fresh
@@ -712,7 +740,7 @@ func verifyOwnedHandoffOIDC(t *testing.T, ctx context.Context, runtime *Store, o
 	if err = runtime.RotateSession(ctx, fresh.TokenHash, replacement); err != nil {
 		t.Fatal("fresh SSO session could not rotate", err)
 	}
-	p, err = runtime.AuthenticateBrowserSession(ctx, replacement.TokenHash, oidc.orgs[0])
+	p, err = runtime.AuthenticateBrowserSession(ctx, replacement.TokenHash, orgs[0])
 	if err != nil || p.ID != principal {
 		t.Fatal("rotated SSO session lost approved access", err)
 	}

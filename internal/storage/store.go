@@ -10,8 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"sort"
 	"strings"
 	"sync"
 
@@ -22,6 +20,8 @@ import (
 
 //go:embed migrations/*.sql
 var migrations embed.FS
+
+var errMigrationHistory = errors.New("database migration history is incompatible with this RunVerge version")
 
 type Store struct {
 	Pool              *pgxpool.Pool
@@ -80,39 +80,48 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if _, err = tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations(name text PRIMARY KEY,sha256 text NOT NULL,applied_at timestamptz NOT NULL DEFAULT now())"); err != nil {
 		return err
 	}
-	files, err := fs.Glob(migrations, "migrations/*.sql")
+	plan := EmbeddedSchemaIdentity()
+	rows, err := tx.Query(ctx, "SELECT name,sha256 FROM schema_migrations ORDER BY name LIMIT $1", len(plan)+1)
 	if err != nil {
 		return err
 	}
-	sort.Strings(files)
-	for _, name := range files {
-		body, _ := migrations.ReadFile(name)
-		h := Hash(body)
-		var existing string
-		err = tx.QueryRow(ctx, "SELECT sha256 FROM schema_migrations WHERE name=$1", name).Scan(&existing)
-		if err == nil {
-			if h != existing {
-				return fmt.Errorf("applied migration changed: %s", name)
-			}
-			continue
+	defer rows.Close()
+	applied := 0
+	for rows.Next() {
+		var name, digest string
+		if err = rows.Scan(&name, &digest); err != nil {
+			return err
 		}
-		if !errors.Is(err, pgx.ErrNoRows) {
+		if applied >= len(plan) || plan[applied].Name != name {
+			return errMigrationHistory
+		}
+		if plan[applied].SHA256 != digest {
+			return fmt.Errorf("applied migration changed: %s", name)
+		}
+		applied++
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	for _, migration := range plan[applied:] {
+		body, err := migrations.ReadFile(migration.Name)
+		if err != nil {
 			return err
 		}
 		if _, err = tx.Exec(ctx, string(body)); err != nil {
-			return fmt.Errorf("migration %s: %w", name, err)
+			return fmt.Errorf("migration %s: %w", migration.Name, err)
 		}
 		// A migration may backfill rows protected by deferred foreign keys.
 		// Validate and drain its pending trigger events before the next file can
 		// ALTER those tables. Keep the whole upgrade atomic and restore deferred
 		// operation for subsequent migrations with cyclic, exact row bindings.
 		if _, err = tx.Exec(ctx, "SET CONSTRAINTS ALL IMMEDIATE"); err != nil {
-			return fmt.Errorf("migration %s constraints: %w", name, err)
+			return fmt.Errorf("migration %s constraints: %w", migration.Name, err)
 		}
 		if _, err = tx.Exec(ctx, "SET CONSTRAINTS ALL DEFERRED"); err != nil {
 			return err
 		}
-		if _, err = tx.Exec(ctx, "INSERT INTO schema_migrations(name,sha256) VALUES($1,$2)", name, h); err != nil {
+		if _, err = tx.Exec(ctx, "INSERT INTO schema_migrations(name,sha256) VALUES($1,$2)", migration.Name, migration.SHA256); err != nil {
 			return err
 		}
 	}
@@ -364,7 +373,7 @@ const taskColumns = "id,organization_id,owner_id,agent_id,agent_version,goal,sta
 
 func scanAgent(r scanner) (a domain.Agent, e error) {
 	var tools, team, modelTools []byte
-	e = r.Scan(&a.ID, &a.OrganizationID, &a.Name, &a.Instructions, &a.Model, &tools, &a.BudgetMicroUSD, &a.Version, &a.Published, &a.CreatedAt, &team, &modelTools)
+	e = r.Scan(&a.ID, &a.OrganizationID, &a.Name, &a.Instructions, &a.Model, &tools, &a.BudgetMicroUSD, &a.Version, &a.Published, &a.CreatedAt, &team, &modelTools, &a.OutputFormat)
 	if errors.Is(e, pgx.ErrNoRows) {
 		e = domain.NotFound
 	}
@@ -380,4 +389,4 @@ func scanAgent(r scanner) (a domain.Agent, e error) {
 	return
 }
 
-const agentColumns = "id,organization_id,name,instructions,model,tools,budget_microusd,version,published,created_at,team,model_tools"
+const agentColumns = "id,organization_id,name,instructions,model,tools,budget_microusd,version,published,created_at,team,model_tools,output_format"

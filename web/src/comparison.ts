@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Elastic-2.0
-import type {Artifact, TaskCandidate, TaskDecision} from './api'
+import type {Artifact, Task, TaskCandidate, TaskDecision} from './api'
 
 // Historical results have their own run IDs. Do not turn a historical
 // comparison into a current review snapshot or infer identity from filenames.
@@ -23,4 +23,12 @@ export function comparisonDecisions(candidate: TaskCandidate, decisions: TaskDec
     decision.task_id === candidate.task_id && decision.candidate_id === candidate.id &&
     decision.run_id === candidate.run_id && decision.artifact_id === candidate.artifact_id &&
     decision.artifact_version === candidate.artifact_version && decision.content_digest === candidate.content_digest)
+}
+
+export function acceptedDecision(task: Task, candidate: TaskCandidate | undefined, decisions: TaskDecision[]) {
+  if (!candidate || task.status !== 'succeeded' || !task.accepted_decision_id ||
+      candidate.organization_id !== task.organization_id || candidate.task_id !== task.id ||
+      candidate.id !== task.candidate_id || candidate.run_id !== task.current_run_id) return undefined
+  return comparisonDecisions(candidate, decisions).find(d => d.id === task.accepted_decision_id &&
+    d.decision === 'accept' && d.method === 'authorized_user_decision')
 }

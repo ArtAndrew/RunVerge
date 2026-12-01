@@ -13,6 +13,18 @@ import (
 	"agentplatform.local/platform/internal/jsonwire"
 )
 
+// The schema belongs to the published format version. Changes need a new format ID.
+const supplierComparisonSchema = `{
+  "type":"object","additionalProperties":false,"required":["offers","decision"],
+  "properties":{
+    "offers":{"type":"array","items":{"type":"object","additionalProperties":false,
+      "required":["supplier","calculation","evidence","missing"],
+      "properties":{"supplier":{"type":"string"},"calculation":{"type":"string","description":"Show quantity times unit price with currency and units. For a known budget ceiling and an unknown charge, show ceiling minus known costs and the maximum acceptable charge. Include any other requested requirements."},
+        "evidence":{"type":"string","description":"Copy the relevant short verbatim phrases in the original language, including the source labels where supplied. A label alone is insufficient."},"missing":{"type":"string","description":"Which unknown terms must this supplier or buyer clarify before this offer can be evaluated? Mention only unresolved information, including any currency conversion needed."}}}},
+    "decision":{"type":"string","description":"State which offers satisfy the requirements, conditional limits and next decision. Never invent missing terms or exchange rates."}
+  }
+}`
+
 const maxTools = domain.MaxModelTools
 const maxToolCalls = domain.MaxModelToolCalls
 const maxMessages = 2 + (domain.MaxModelTurnsPerTask-1)*(domain.MaxModelToolCalls+1)
@@ -44,6 +56,14 @@ func (g *Gateway) BuildRequest(input Request) ([]byte, error) {
 	}
 	if len(tools) != 0 {
 		payload["tools"], payload["tool_choice"], payload["parallel_tool_calls"] = tools, "auto", true
+	}
+	if input.OutputFormat != "" {
+		if input.OutputFormat != domain.SupplierComparisonV1 || len(input.Tools) != 0 || len(input.Messages) != 0 {
+			return nil, rejected("unsupported_output_format")
+		}
+		payload["response_format"] = map[string]any{"type": "json_schema", "json_schema": map[string]any{
+			"name": domain.SupplierComparisonV1, "strict": true, "schema": json.RawMessage(supplierComparisonSchema),
+		}}
 	}
 	if err := g.applyWireProfile(payload, input); err != nil {
 		return nil, err

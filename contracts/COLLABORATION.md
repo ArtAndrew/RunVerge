@@ -20,19 +20,31 @@ Server/web: Elastic-2.0. This document describes implemented boundaries; it does
 }
 ```
 
-Allowed decisions are `accept`, `reject`, `request_changes`; the latter two require a nonblank reason. Reasons are at most 4096 UTF-8 bytes. The server re-reads the saved content and checks all snapshot identifiers and the current task version. A stale modal must fail with 409, not silently accept a newer artifact. Candidate artifacts and decision receipts cannot be edited or deleted. A new material revision needs another candidate; artifact editing is not part of this slice.
+Allowed decisions are `accept`, `reject` and `request_changes`. The latter two require a nonblank reason. Reasons are at most 4096 UTF-8 bytes. The server re-reads the saved content and checks all snapshot identifiers and the current task version. A stale modal must fail with 409, not silently accept a newer artifact. Candidate artifacts and decision receipts cannot be edited or deleted. An edited result is proposed as a separate candidate.
 
-Accept closes Task/Run/Operation as succeeded and stores `accepted_decision_id`. Reject closes them as failed. Request changes closes the old Run/Operation as failed and blocks the Task with `candidate_changes_requested`; it does not dispatch another model call. Receipts include current principal, before/after task versions, artifact tuple, method and time. `authorized_user_decision` means an authorized principal submitted the command; it does not prove a human was present or independently fact-checked the output. The deterministic `fixture:echo` has a separate exact echo check and succeeds automatically.
+When deciding an execution awaiting review, accept closes the Task, Run and Operation as succeeded and stores `accepted_decision_id`. Reject closes them as failed. Request changes closes the Run and Operation as failed and blocks the Task with `candidate_changes_requested`. A manual resubmission keeps that execution closed. Its review records a decision on the edited candidate and updates the Task. Receipts include the current principal, before/after task versions, artifact tuple, method and time. `authorized_user_decision` records an authorized principal's submission. The deterministic `fixture:echo` has a separate exact echo check and succeeds automatically.
 
 ## Send a draft to a colleague
 
 `GET /tasks/{id}/review-assignment` returns the current candidate and task version, any named reviewer and the current principal's available actions. Only the human task owner or a human with `tasks.review_any` sees the eligible reviewers for a final root draft. Optional `q` searches display names with a 120-byte UTF-8 limit. A page contains up to 25 names. If `more_reviewers` is true, narrow the search.
 
-`POST /tasks/{id}/review-assignment` takes an `Idempotency-Key` and a body with `expected_version`, `candidate_id` and `reviewer_principal_id`. Pick an active human colleague in the same organization. The task owner, the assigner and the author or publisher of the candidate's material revision are excluded. A successful assignment updates the task version and records `task.review_assigned` in the durable history. The assigned human can use the usual `/review` endpoint for this candidate. A subsequent assignment replaces the recipient, and a new candidate has its own assignment. Unassigned candidates continue to use the usual review permissions.
+`POST /tasks/{id}/review-assignment` takes an `Idempotency-Key` and a body with `expected_version`, `candidate_id` and `reviewer_principal_id`. Pick an active human colleague in the same organization. The task owner, the assigner and the author or publisher of the candidate's material revision are excluded. A successful assignment updates the task version and records `task.review_assigned` in the durable history. The assigned human can use the usual `/review` endpoint for this candidate. A material replacement carries the named reviewer forward in the same transaction. A subsequent assignment can replace the recipient. Unassigned candidates use the usual review permissions.
 
 `GET /tasks?view=assigned_review` lists current final drafts assigned to the authenticated human. Use its cursor only for the same view, organization and reviewer. The Workspace shows this list under **Assigned to me**.
 
 Members can review/retry their own tasks; administrators/owners can do so for other owners according to the generated permissions. Target ownership and current authority are checked before cached mutation replay. Authority is checked again after lock waits and before commit. Browser mutations also require the established session/CSRF boundary. No review command settles a reserve, removes a hold, adjusts a counter or changes the original provenance. Review remains possible when a late financial hold exists.
+
+## Resubmit a manual correction
+
+After an authorized reviewer returns a root draft, save an edited material and call
+`POST /tasks/{id}/materials/{material_id}/publish` with the current task version,
+returned candidate ID, saved material version and digest. Publication adds an
+immutable candidate to the same run and puts it back in review. The named
+colleague can decide on those exact bytes. The named reviewer must be distinct
+from the revision author and the publisher.
+The earlier decision, original draft, closed operation and cost evidence are
+retained. A returned aggregate keeps its original team outputs and child decisions.
+Native tool proposals require the separate tool or retry workflow.
 
 ## Explicit new attempt
 

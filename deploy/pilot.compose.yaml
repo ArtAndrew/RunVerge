@@ -8,7 +8,7 @@ x-runverge: &runverge
     dockerfile: Dockerfile
     target: runtime
     args:
-      RUNVERGE_VERSION: 0.14.0-alpha.8
+      RUNVERGE_VERSION: 0.14.0-dev.compose-pilot.2
   user: "10001:10001"
   read_only: true
   cap_drop: [ALL]

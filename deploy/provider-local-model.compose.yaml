@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: Elastic-2.0
+services:
+  model:
+    image: ghcr.io/ggml-org/llama.cpp:server@sha256:4d2de15a0ffbce704777c64026b40512a71e0bbc0b303a5fe5ea9bf71760dff9
+    user: "10001:10001"
+    command: ["--model", "/models/qwen.gguf", "--alias", "qwen2.5-1.5b-instruct", "--host", "127.0.0.1", "--port", "11434", "--ctx-size", "4096", "--parallel", "1", "--threads", "2"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - type: bind
+        source: ${RUNVERGE_PROVIDER_GGUF:?select the verified model file}
+        target: /models/qwen.gguf
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: [CMD, curl, -fsS, --max-time, "2", "http://127.0.0.1:11434/health"]
+      interval: 4s
+      timeout: 3s
+      start_period: 12s
+      retries: 20
+    restart: unless-stopped
+  worker:
+    network_mode: service:model
+    environment:
+      PLATFORM_MODEL_KEY_LOCAL: runverge-pilot-loopback
+    depends_on:
+      model:
+        condition: service_healthy

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"github.com/jackc/pgx/v5"
 	"io"
+	"math"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -21,6 +22,9 @@ func (s *Store) CreateAgent(ctx context.Context, p domain.Principal, key string,
 	}
 	if in.Model == "" {
 		in.Model = domain.FixtureModel
+	}
+	if in.OutputFormat != "" && (in.OutputFormat != domain.SupplierComparisonV1 || in.Team != nil || len(in.Tools) != 0 || in.Model == domain.FixtureModel || in.Model == domain.TeamModel) {
+		return nil, domain.Err("invalid_request", "Сравнение предложений доступно текстовому агенту без инструментов", 400)
 	}
 	if in.Team != nil {
 		definition := *in.Team
@@ -105,7 +109,7 @@ func (s *Store) CreateAgent(ctx context.Context, p domain.Principal, key string,
 			body, _ := json.Marshal(in.Team)
 			team = body
 		}
-		return scanAgent(tx.QueryRow(ctx, `INSERT INTO agents(organization_id,id,name,instructions,model,tools,budget_microusd,team,model_tools) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING `+agentColumns, p.OrganizationID, domain.NewID("agt"), in.Name, in.Instructions, in.Model, tools, *in.BudgetMicroUSD, team, modelTools))
+		return scanAgent(tx.QueryRow(ctx, `INSERT INTO agents(organization_id,id,name,instructions,model,tools,budget_microusd,team,model_tools,output_format) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING `+agentColumns, p.OrganizationID, domain.NewID("agt"), in.Name, in.Instructions, in.Model, tools, *in.BudgetMicroUSD, team, modelTools, in.OutputFormat))
 	})
 }
 func (s *Store) PublishAgent(ctx context.Context, p domain.Principal, id, key string, version int) (json.RawMessage, error) {
@@ -142,6 +146,9 @@ func (s *Store) createTask(ctx context.Context, p domain.Principal, key string, 
 	if !validText(in.Goal, 16384) || !validText(in.AgentID, 128) || in.BudgetMicroUSD < 1 || in.BudgetMicroUSD > 1_000_000_000_000 {
 		return nil, domain.Err("invalid_request", "Нужны цель, опубликованный агент и положительный бюджет", 400)
 	}
+	if in.AgentVersion != nil && (*in.AgentVersion < 1 || *in.AgentVersion > math.MaxInt32) {
+		return nil, domain.Err("invalid_request", "Версия агента должна быть в диапазоне 1…2147483647", 400)
+	}
 	maxRuns, seconds := 3, 86400
 	if in.MaxRuns != nil {
 		maxRuns = *in.MaxRuns
@@ -176,11 +183,11 @@ func (s *Store) createTask(ctx context.Context, p domain.Principal, key string, 
 		}
 		agentQuery := "SELECT " + agentColumns + " FROM agents WHERE organization_id=$1 AND id=$2 AND published"
 		agentArgs := []any{p.OrganizationID, in.AgentID}
-		if ci != nil {
+		if in.AgentVersion != nil {
 			agentQuery += " AND version=$3"
-			agentArgs = append(agentArgs, ci.agentVersion)
+			agentArgs = append(agentArgs, *in.AgentVersion)
 		}
-		a, e := scanAgent(tx.QueryRow(ctx, agentQuery+" ORDER BY version DESC LIMIT 1", agentArgs...))
+		a, e := scanAgent(tx.QueryRow(ctx, agentQuery+" ORDER BY version DESC LIMIT 1 FOR SHARE", agentArgs...))
 		if e != nil {
 			return nil, e
 		}
@@ -410,6 +417,19 @@ func (s *Store) listTasks(ctx context.Context, p domain.Principal, raw string, l
 	}
 	return out, next, tx.Commit(ctx)
 }
+func (s *Store) PublishedAgentVersion(ctx context.Context, p domain.Principal, id string, version int) (domain.Agent, error) {
+	tx, err := s.beginPrincipalRead(ctx, p, "agents.read")
+	if err != nil {
+		return domain.Agent{}, err
+	}
+	defer tx.Rollback(ctx)
+	agent, err := scanAgent(tx.QueryRow(ctx, "SELECT "+agentColumns+" FROM agents WHERE organization_id=$1 AND id=$2 AND version=$3 AND published", p.OrganizationID, id, version))
+	if err != nil {
+		return domain.Agent{}, err
+	}
+	return agent, tx.Commit(ctx)
+}
+
 func (s *Store) ListAgents(ctx context.Context, p domain.Principal, raw string, limit int) ([]domain.Agent, string, error) {
 	c, e := decodeCursor(raw)
 	if e != nil {
@@ -483,20 +503,16 @@ func (s *Store) Artifacts(ctx context.Context, p domain.Principal, id string) ([
 		return nil, e
 	}
 	defer tx.Rollback(ctx)
-	rows, e := tx.Query(ctx, "SELECT id,organization_id,task_id,name,media_type,content,version,created_at,provenance FROM artifacts WHERE organization_id=$1 AND task_id=$2 ORDER BY created_at,id", p.OrganizationID, id)
+	rows, e := tx.Query(ctx, "SELECT "+artifactColumns+" FROM artifacts WHERE organization_id=$1 AND task_id=$2 ORDER BY created_at,id", p.OrganizationID, id)
 	if e != nil {
 		return nil, e
 	}
 	defer rows.Close()
 	out := []domain.Artifact{}
 	for rows.Next() {
-		var a domain.Artifact
-		var data []byte
-		if e = rows.Scan(&a.ID, &a.OrganizationID, &a.TaskID, &a.Name, &a.MediaType, &a.Content, &a.Version, &a.CreatedAt, &data); e != nil {
-			return nil, e
-		}
-		if e = json.Unmarshal(data, &a.Provenance); e != nil {
-			return nil, e
+		a, err := scanArtifact(rows)
+		if err != nil {
+			return nil, err
 		}
 		out = append(out, a)
 	}

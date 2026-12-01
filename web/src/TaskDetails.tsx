@@ -1,3 +1,7 @@
+import {downloadText} from './downloadText'
+import TaskSourceDetails from './TaskSourceDetails'
+import ReviewDocument from './ReviewDocument'
+import ModelOutputWarning from './ModelOutputWarning'
 import {t} from './i18n'
 import {waitingDescription, type DecisionTab} from './taskAttention'
 import { useEffect, useRef, useState } from 'react'
@@ -5,6 +9,7 @@ import { ApiError, type Agent, type CurrentIdentity,type ApiClient, type Artifac
 import {unknownOperationCount} from './modelAccounting'
 import { dateTime, money, terminalStatuses } from './format'
 import ResultReview from './ResultReview'
+import AcceptedTaskSummary from './AcceptedTaskSummary'
 import ResultComparison from './ResultComparison'
 import {TaskForm} from './forms'
 import CopyText from './CopyText'
@@ -37,13 +42,7 @@ const eventLabels: Record<string, string> = {
 
 
 function downloadArtifact(artifact: Artifact) {
-  const blob = new Blob([artifact.content], { type: 'text/plain;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = artifact.name.replace(/[\/\\\u0000-\u001f]/g, '_') || 'artifact.txt'
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(url), 1000)
+  downloadText(artifact.name.replace(/[\/\\\u0000-\u001f]/g, '_') || 'artifact.txt', artifact.content)
 }
 
 export default function TaskDetails({ identity,vault,draftScope,api, taskId, agents, initialTab = 'result', backLabel = 'Все задачи', onBack, onChanged, onOpenTask }: { identity:CurrentIdentity|null;vault:DraftVault;draftScope:DraftScope;api: ApiClient; taskId: string; agents: Agent[]; initialTab?: DecisionTab; backLabel?: string; onBack: () => void; onChanged: () => void; onOpenTask: (id: string) => void }) {
@@ -185,6 +184,9 @@ export default function TaskDetails({ identity,vault,draftScope,api, taskId, age
 
   async function moreArtifacts(){if(!artifactCursor||artifactBusy)return;setArtifactBusy(true);const run=artifactEpoch.current;try{const page=await api.artifacts(taskId,undefined,artifactCursor);if(run!==artifactEpoch.current)return;setArtifacts(previous=>[...new Map([...previous,...page.data].map(artifact=>[`${artifact.id}:${artifact.version}`,artifact])).values()]);setArtifactCursor(page.next_cursor)}catch(cause){if(run===artifactEpoch.current)setError(cause)}finally{if(run===artifactEpoch.current)setArtifactBusy(false)}}
   const agent = agents.find(item => item.id === task?.agent_id && item.version === task?.agent_version)
+  const firstLine = (task?.goal ?? '').trimStart().split(/\r?\n/, 1)[0]
+  const characters = Array.from(firstLine)
+  const heading = characters.length > 120 ? characters.slice(0, 119).join('') + '…' : firstLine
   const isFixture = Boolean(agent?.model.startsWith('fixture:') || artifacts.some(item => String(item.provenance?.adapter ?? '').startsWith('fixture:')))
   const syntheticCost = isFixture || events.some(item => item.payload_version===1&&'synthetic_cost' in item.data&&item.data.synthetic_cost === true)
   const resultText = typeof task?.result === 'string' ? task.result : JSON.stringify(task?.result, null, 2) ?? ''
@@ -203,7 +205,7 @@ export default function TaskDetails({ identity,vault,draftScope,api, taskId, age
     {error && task && <p className="muted">{t("Показаны последние полученные данные. Они могут быть неактуальны.")}</p>}
     {loading && !task && <Loading />}
     {task && <>
-      <div className="detail-heading"><div><div className="eyebrow">{t("Задача · ")}{task.id.slice(0, 12)}</div><h1>{task.goal}</h1><div className="detail-meta"><Status status={task.status} /><span><Icon name="agents" />{agent?.name ?? t("Агент")} · v{task.agent_version}</span><span><Icon name="clock" />{dateTime(task.created_at)}</span></div></div><button className="button button-secondary" onClick={() => setRefresh(value => value + 1)}><Icon name="refresh" />{t("Обновить")}</button></div>
+      <div className="detail-heading"><div><div className="eyebrow">{t("Задача · ")}{task.id.slice(0, 12)}</div><h1>{heading}</h1>{heading !== task.goal && <TaskSourceDetails goal={task.goal}/>}<div className="detail-meta"><Status status={task.status} /><span><Icon name="agents" />{agent?.name ?? t("Агент")} · v{task.agent_version}</span><span><Icon name="clock" />{dateTime(task.created_at)}</span></div></div><button className="button button-secondary" onClick={() => setRefresh(value => value + 1)}><Icon name="refresh" />{t("Обновить")}</button></div>
       {task.status === 'succeeded' && !task.parent_id && <p><button className="button button-secondary" disabled={Boolean(error) || commandsPaused} onClick={() => setReuseSource({...task})}>{t('Новая задача на этой основе')}</button></p>}
       {reuseSource && <TaskForm api={api} agents={agents} source={reuseSource} onClose={() => setReuseSource(null)} onCreated={id => {setReuseSource(null); onChanged(); onOpenTask(id)}}/>}
       <div className="event-connection" role="status">{({connecting:t("Подключаем журнал…"),live:t("События поступают в реальном времени"),reconnecting:t("Восстанавливаем подключение к журналу…"),reset_required:t("Доступная история изменилась"),stopped:t("Журнал приостановлен")})[streamStatus]}</div>
@@ -227,10 +229,12 @@ export default function TaskDetails({ identity,vault,draftScope,api, taskId, age
             {tab === 'compare' && <ResultComparison api={api} task={task} candidates={candidates} decisions={decisions} loadError={error}/>}
             {tab === 'actions' && <div inert={commandsPaused}><ToolActions api={api} task={task} scope={draftScope} onChanged={next=>{setTask(next);setRefresh(value=>value+1);onChanged()}}/></div>}
             {tab === 'automation' && <div inert={commandsPaused}><AutomationControls api={api} task={task} agent={agent} scope={draftScope} onChanged={()=>{setRefresh(value=>value+1);onChanged()}}/></div>}
+            {tab === 'result' && !error && task.id === taskId && identity?.organization_id === task.organization_id &&
+              <AcceptedTaskSummary task={task} candidates={candidates} decisions={decisions} costs={costs} synthetic={syntheticCost}/>}
             {tab === 'result' && <div inert={commandsPaused}><ResultReview identity={identity} api={api} task={task} candidates={candidates} artifacts={artifacts} decisions={decisions} children={children} loadError={error} onRefresh={() => setRefresh(value => value + 1)} onChanged={next => {setTask(next);setRefresh(value=>value+1);onChanged()}} onOpenTask={onOpenTask} onEditMaterial={snapshot=>{setMaterialSeed(snapshot);setTab('artifacts')}}/>{!task.candidate_id && (task.result ? <div className="result-content"><div className="section-kicker"><Icon name="file" />{t("Ответ исполнителя")}</div><CopyText text={resultText}/><pre className="prose-output">{resultText}</pre></div> : <EmptyState icon={task.status === 'succeeded' ? 'check' : 'activity'} title={task.status === 'succeeded' ? t("Текстовый ответ не добавлен") : t("Результат появится здесь")} description={task.status === 'succeeded' ? t("Проверьте материалы и события задачи.") : t("Статус и ход выполнения обновляются автоматически. Материалы сохраняются в отдельной вкладке.")} />)}</div>}
             {tab === 'events' && <>{eventTruncated&&<p className="muted">{t("Показана ограниченная часть журнала — не более 300 последних полученных событий.")}</p>}{events.length ? <ol className="timeline">{events.map(event => <li key={event.id}><span className="timeline-marker" /><div className="timeline-top"><strong>{t(eventLabels[event.type] ?? event.type)}</strong><time dateTime={event.created_at}>{dateTime(event.created_at)}</time></div>{event.payload_version===0&&<p className="muted">{t("Историческое событие: исходные данные сохранены без преобразования.")}</p>}<details><summary>{t("Данные события · #")}{event.sequence}</summary><pre className="json-output">{event.payload_version===0?event.legacy_data_json:JSON.stringify(event.data, null, 2)}</pre></details></li>)}</ol> : <EmptyState icon="activity" title={t("Событий пока нет")} description={t("Здесь будет последовательность действий, полученная от сервера.")} />}</>}
-            {tab === 'artifacts' && <div inert={commandsPaused}><MaterialWorkspace vault={vault} draftScope={draftScope} api={api} task={task} seed={materialSeed} onSeedUsed={()=>setMaterialSeed(null)} onChanged={next=>{setTask(next);setRefresh(value=>value+1);onChanged()}} onPublished={next=>{setTask(next);setRefresh(value=>value+1);onChanged();setTab('result')}}/></div>}
-            {tab === 'artifacts' && (artifacts.length ? <div className="artifact-list">{artifacts.map(artifact => <article className="artifact" key={artifact.id}><div className="artifact-top"><div><Icon name="file" /><strong>{artifact.name}</strong><span>v{artifact.version}</span></div><button className="button button-small button-secondary" onClick={() => downloadArtifact(artifact)}>{t("Скачать")}</button></div><CopyText key={`${artifact.id}:${artifact.version}`} text={artifact.content}/><p className="muted">{artifact.media_type} · {dateTime(artifact.created_at)}</p>{artifact.provenance?.verified === false && <p className="notice notice-warning">{t("Непроверенный материал. Его наличие не означает, что задача выполнена.")}</p>}{isTeamResultArtifact(artifact)?<TeamResult artifact={artifact} children={children} onOpenTask={onOpenTask}/>:<pre className="prose-output artifact-preview">{artifact.content}</pre>}<details><summary>{t("Происхождение материала")}</summary><pre className="json-output">{JSON.stringify(artifact.provenance, null, 2)}</pre></details></article>)}</div> : <EmptyState icon="file" title={t("Материалов пока нет")} description={t("Документы и другие сохранённые результаты появятся здесь.")} />)}
+            {tab === 'artifacts' && <div inert={commandsPaused}><MaterialWorkspace vault={vault} draftScope={draftScope} api={api} task={task} candidateSource={currentCandidate?.source} seed={materialSeed} onSeedUsed={()=>setMaterialSeed(null)} onChanged={next=>{setTask(next);setRefresh(value=>value+1);onChanged()}} onPublished={next=>{setTask(next);setRefresh(value=>value+1);onChanged();setTab('result')}}/></div>}
+            {tab === 'artifacts' && (artifacts.length ? <div className="artifact-list">{artifacts.map(artifact => <article className="artifact" key={artifact.id}><div className="artifact-top"><div><Icon name="file" /><strong>{artifact.name}</strong><span>v{artifact.version}</span></div><button className="button button-small button-secondary" onClick={() => downloadArtifact(artifact)}>{t("Скачать")}</button></div><CopyText key={`${artifact.id}:${artifact.version}`} text={artifact.content}/><p className="muted">{artifact.media_type} · {dateTime(artifact.created_at)}</p>{artifact.provenance?.verified === false && <p className="notice notice-warning">{t("Непроверенный материал. Его наличие не означает, что задача выполнена.")}</p>}<ModelOutputWarning artifact={artifact}/>{isTeamResultArtifact(artifact)?<TeamResult artifact={artifact} children={children} onOpenTask={onOpenTask}/>:<ReviewDocument artifact={artifact} goal={task.goal} className="prose-output artifact-preview"/>}<details><summary>{t("Происхождение материала")}</summary><pre className="json-output">{JSON.stringify(artifact.provenance, null, 2)}</pre></details></article>)}</div> : <EmptyState icon="file" title={t("Материалов пока нет")} description={t("Документы и другие сохранённые результаты появятся здесь.")} />)}
             {tab==='artifacts'&&artifactCursor&&<button className="button button-secondary" disabled={artifactBusy} onClick={()=>void moreArtifacts()}>{artifactBusy?t("Загружаем…"):t("Загрузить ещё исходные материалы")}</button>}
           </div>
         </section>

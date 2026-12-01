@@ -1,5 +1,7 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
-# Agent Platform TypeScript SDK
+# RunVerge TypeScript SDK
+
+[0.14.0-dev.beta1-organization.15](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15). For a runnable client, see the [TypeScript example](../../examples/typescript/README.md).
 
 API0.14 model metadata exposes `accounting_mode` (`metered` or
 `operator_unmetered_local`) and input/output/request-time bounds. A local zero
@@ -427,10 +429,10 @@ const proposed = await client.publishMaterial(taskId, material.id, {
 
 Saving, publication and acceptance are separate operations. Empty or unfinished
 JSON drafts are allowed; publication requires nonblank stored content and valid
-JSON for `application/json`. The server checks the exact version. Publication
-proposes a candidate only while the task awaits a decision; it does not start a
-model attempt, accept the result, clear reservations or establish factual truth.
-An edited team result retains its original immutable review basis. Candidate
+JSON for `application/json`. The server checks the exact version. Publish a
+draft in review or resubmit a returned root draft using its current version and
+candidate ID. The named reviewer carries forward. The proposed candidate keeps
+the original attempt, team basis, earlier decisions and reservations. Candidate
 metadata includes optional `parent_candidate_id`, `review_basis_candidate_id`,
 `material_id`, `material_version` and `published_by`.
 

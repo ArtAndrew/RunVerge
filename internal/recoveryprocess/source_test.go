@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -95,6 +96,51 @@ func TestRecoveryProcessSourceProfileRejectsIndirectOrUnknownExecutors(t *testin
 		})
 	}
 }
+
+func TestRecoveryProcessOrganizationSourceRequiresExactHTTPSProfile(t *testing.T) {
+	for _, profile := range []string{"organization", "missing_mount", "writable_mount", "public_directory", "wrong_path", "listener_override"} {
+		t.Run(profile, func(t *testing.T) {
+			c, e, p := sourceFixture(t)
+			apiID := p.Containers[1].ID
+			api := e.rows[apiID]
+			api.Config.Cmd = []string{
+				"serve", "--container-https", "--listen", "0.0.0.0:8443",
+				"--oidc-config", "/run/runverge/identity/oidc.json",
+				"--tls-cert", "/run/runverge/identity/tls.crt",
+				"--tls-key", "/run/runverge/identity/tls.key",
+			}
+			if profile == "listener_override" {
+				api.Config.Cmd[3] = "0.0.0.0:8080"
+			}
+			if profile != "missing_mount" {
+				source := t.TempDir()
+				mode := os.FileMode(0o700)
+				if profile == "public_directory" {
+					mode = 0o755
+				}
+				if err := os.Chmod(source, mode); err != nil {
+					t.Fatal(err)
+				}
+				destination := "/run/runverge/identity"
+				if profile == "wrong_path" {
+					destination = "/app"
+				}
+				mounts, err := json.Marshal([]map[string]any{{
+					"Type": "bind", "Source": source, "Destination": destination, "RW": profile == "writable_mount",
+				}})
+				if err != nil || json.Unmarshal(mounts, &api.Mounts) != nil {
+					t.Fatal("fixture mounts")
+				}
+			}
+			e.rows[apiID] = api
+			_, _, err := c.sourceProfile(context.Background(), p, api.Image)
+			if (err == nil) != (profile == "organization") || len(e.posted()) != 0 {
+				t.Fatalf("profile %s: %v", profile, err)
+			}
+		})
+	}
+}
+
 func TestRecoveryProcessBoundObservationRejectsRestartAndKeepsExternalUnknown(t *testing.T) {
 	c, e, p := sourceFixture(t)
 	b := SourceBinding{Version: 1, PlanSHA256: planDigest(p), SourceID: "inst_" + strings.Repeat("a", 32), SnapshotSHA256: strings.Repeat("b", 64), RuntimeImage: p.Containers[1].Image, DatabaseContainer: p.Containers[0].ID, DatabaseOID: 123, SystemID: "synthetic", ObservedAt: time.Now()}

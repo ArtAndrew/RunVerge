@@ -170,6 +170,17 @@ type pilotMemberLogin struct {
 	ExpiresAt      time.Time `json:"expires_at"`
 }
 
+func composePilotModel(organizationID string) domain.ModelConnection {
+	return domain.ModelConnection{
+		ID: "pilot_local", OrganizationID: organizationID, Version: 1, Model: pilotModel, Active: true,
+		Endpoint: "http://127.0.0.1:11434/v1/chat/completions", AllowInsecureLoopback: true,
+		CredentialEnvironment: "PLATFORM_MODEL_KEY_LOCAL", TokenLimitField: "max_tokens",
+		AccountingMode: domain.ModelAccountingLocalUnmetered, ProviderAccount: "runverge-pilot-local",
+		PriceVersion: "pilot-local-v1", BoundAssumptions: "Local CPU inference. No provider tariff. Hardware and electricity are not measured.",
+		MaxInputTokens: 2048, MaxOutputTokens: 256, MaxInputBytes: 8192, MaxOutputBytes: 16384, TimeoutMilliseconds: 150000,
+	}
+}
+
 func seedComposePilot(ctx context.Context, s *storage.Store) error {
 	if err := runDedicatedBootstrap(ctx, s, []string{"--state-dir", pilotStateDir, "--name", "RunVerge Team Pilot"}, io.Discard); err != nil {
 		return err
@@ -193,14 +204,7 @@ func seedComposePilot(ctx context.Context, s *storage.Store) error {
 		if err != nil {
 			return errors.New("cannot prepare the pilot using its original owner")
 		}
-		model := domain.ModelConnection{
-			ID: "pilot_local", OrganizationID: owner.OrganizationID, Version: 1, Model: pilotModel, Active: true,
-			Endpoint: "http://127.0.0.1:11434/v1/chat/completions", AllowInsecureLoopback: true,
-			CredentialEnvironment: "PLATFORM_MODEL_KEY_LOCAL", TokenLimitField: "max_tokens",
-			AccountingMode: domain.ModelAccountingLocalUnmetered, ProviderAccount: "runverge-pilot-local",
-			PriceVersion: "pilot-local-v1", BoundAssumptions: "Local CPU inference. No provider tariff. Hardware and electricity are not measured.",
-			MaxInputTokens: 2048, MaxOutputTokens: 256, MaxInputBytes: 8192, MaxOutputBytes: 16384, TimeoutMilliseconds: 150000,
-		}
+		model := composePilotModel(owner.OrganizationID)
 		if _, err := s.InstallModelConnection(ctx, model); err != nil {
 			return errors.New("cannot install the Compose pilot model")
 		}

@@ -151,7 +151,7 @@ func (r *Runtime) Execute(ctx context.Context, lease *domain.Lease) (Outcome, er
 	// This is the only inference request in the lifecycle. Gateway has no automatic
 	// redirects, retries, proxy discovery or provider fallback.
 	request := modelgateway.Request{
-		ID: chargeKey, Instructions: l.Agent.Instructions, Goal: domain.ExecutionInput(l), DispatchDeadline: dispatchDeadline,
+		ID: chargeKey, OutputFormat: l.Agent.OutputFormat, Instructions: l.Agent.Instructions, Goal: domain.ExecutionInput(l), DispatchDeadline: dispatchDeadline,
 		Tools: l.ModelTools, Messages: l.ModelMessages,
 	}
 	var result modelgateway.Result
@@ -197,7 +197,7 @@ func (r *Runtime) Execute(ctx context.Context, lease *domain.Lease) (Outcome, er
 		Text: result.Text, ProviderRequestID: result.ProviderRequestID, Model: r.price.Model,
 		PriceVersion: r.price.Version, IntentDigest: intent,
 		InputTokens: result.InputTokens, OutputTokens: result.OutputTokens, EstimatedMicroUSD: estimate,
-		ToolCalls: result.ToolCalls,
+		ToolCalls: result.ToolCalls, OutputLimitReached: result.OutputLimitReached,
 	}
 	persist, cancel := context.WithTimeout(context.Background(), r.persistenceTimeout)
 	defer cancel()
@@ -222,6 +222,7 @@ func (r *Runtime) Execute(ctx context.Context, lease *domain.Lease) (Outcome, er
 			return out, runtimeError("probe_receipt_not_committed", true)
 		}
 		if probe {
+			candidate.OutputLimitReached = false
 			candidate.Text, candidate.ProviderRequestID, candidate.ToolCalls = "Connection returned a structurally valid response. Response content was discarded.", "", nil
 		}
 	}
@@ -292,24 +293,13 @@ func (r *Runtime) intent(l domain.Lease) (string, string, error) {
 	}
 	// Admission and network dispatch use one encoder. Escaping, schema metadata
 	// and all immutable conversation messages count toward the byte budget.
-	if _, err := r.gateway.BuildRequest(modelgateway.Request{ID: key, Instructions: l.Agent.Instructions,
+	if _, err := r.gateway.BuildRequest(modelgateway.Request{ID: key, OutputFormat: l.Agent.OutputFormat, Instructions: l.Agent.Instructions,
 		Goal: domain.ExecutionInput(l), Tools: l.ModelTools, Messages: l.ModelMessages}); err != nil {
 		return "", "", runtimeError("input_limit_exceeded", false)
 	}
-	pinned := struct {
-		Version, OrganizationID, TaskID, RunID, OperationID, AgentID, TaskOwnerID string
-		AgentVersion                                                              int
-		Goal, Instructions, Endpoint, TokenLimitField                             string
-		MaxInputBytes, MaxOutputBytes, MaxOutputTokens                            int
-		RequestTimeoutNanos                                                       int64
-		Price                                                                     PriceProfile
-		WireProfile                                                               string                       `json:"WireProfile,omitempty"`
-		OpenRouterDataCollection                                                  string                       `json:"OpenRouterDataCollection,omitempty"`
-		RunInput                                                                  string                       `json:"RunInput,omitempty"`
-		ModelTools                                                                []domain.ModelToolDefinition `json:"ModelTools,omitempty"`
-		ModelMessages                                                             []domain.ModelMessage        `json:"ModelMessages,omitempty"`
-	}{
-		Version: "model-attempt-v1", OrganizationID: l.OrganizationID, TaskID: l.TaskID,
+	pinned := IntentSnapshot{
+		OutputFormat: l.Agent.OutputFormat,
+		Version:      "model-attempt-v1", OrganizationID: l.OrganizationID, TaskID: l.TaskID,
 		RunID: l.RunID, OperationID: l.OperationID, AgentID: l.Agent.ID, TaskOwnerID: l.Task.OwnerID,
 		AgentVersion: l.Agent.Version, Goal: l.Task.Goal, Instructions: l.Agent.Instructions,
 		Endpoint: r.endpoint, TokenLimitField: r.tokenLimitField, MaxInputBytes: r.maxInputBytes,

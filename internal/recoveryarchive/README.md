@@ -1,5 +1,7 @@
 # Recovery archive envelope
 
+[0.14.0-dev.beta1-organization.15](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15). For backup and recovery of an installed Linux organization, follow the [operator guide](../../docs/RECOVERY-OPERATOR.md).
+
 SPDX-License-Identifier: Elastic-2.0
 
 This internal module provides one necessary part of recovery: an authenticated,

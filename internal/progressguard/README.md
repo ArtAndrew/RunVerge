@@ -1,5 +1,7 @@
 # Deterministic progress signals
 
+[0.14.0-dev.beta1-organization.15](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15). These signals help diagnose a stalled task. The assigned reviewer still decides whether the saved result meets the request.
+
 This pure Go module identifies bounded repetition and unresolved uncertainty. It
 does not detect truth or establish whether an output is a hallucination. It has
 no storage, network, model calls, retries, goal changes or billing side effects.

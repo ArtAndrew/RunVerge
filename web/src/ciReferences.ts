@@ -5,15 +5,28 @@ type Reference = {text: string; lines: LogLine[]}
 type ReferenceRepair = {before: string; after: string}
 export type CIReferenceReport =
   | {status: 'unavailable'}
+  | {status: 'archive_unavailable'; source: string}
   | {status: 'missing' | 'issues' | 'matched'; references: Reference[];
       repair?: {draft: string; replacements: ReferenceRepair[]}}
 
 const referenceToken = /https?:\/\/[^\s<>()`\[\]"']+|(?<![\w/#])#L\d+(?:-#?L\d+)?/gi
 const maxDraftLength = 65536
+const githubAttempt = /^https:\/\/github\.com\/([A-Za-z0-9][A-Za-z0-9-]{0,98}\/(?!\.{1,2}\/)[A-Za-z0-9_.-]{1,100})\/actions\/runs\/([1-9]\d{0,18})\/attempts\/([1-9]\d{0,18})$/
+
+export function githubCIRunDetails(goal: string) {
+  const lines = goal.split('\n', 8)
+  if (!lines[1]?.startsWith('Run URL: ')) return undefined
+  const source = lines[1].slice('Run URL: '.length)
+  const match = githubAttempt.exec(source)
+  if (!match) return undefined
+  return {source, repository: match[1], run: match[2], attempt: match[3], archiveUnavailable: lines[7] === 'Log evidence: unavailable'}
+}
 
 // This opt-in format is used by examples/ci-triage. References are matched to
 // the supplied excerpt only. No URL is opened and no claim is judged here.
 export function checkCIReferences(goal: string, draft: string): CIReferenceReport | null {
+  const githubRun = githubCIRunDetails(goal)
+  if (githubRun?.archiveUnavailable) return {status: 'archive_unavailable', source: githubRun.source}
   const header = /^Run URL:[^\S\r\n]*(.*?)\s*$/gm
   const sources = [...goal.matchAll(header)]
   if (sources.length === 0) return null

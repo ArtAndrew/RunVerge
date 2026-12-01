@@ -72,7 +72,7 @@ func runRecoveryHost(ctx context.Context, args []string, out io.Writer) error {
 		return runRecoveryProvisionHost(ctx, args, out)
 	case "handoff-review":
 		return runRecoveryHandoffReviewHost(ctx, args[1:], out)
-	case "handoff-enable", "handoff-enable-inspect":
+	case "handoff-enable", "handoff-enable-inspect", "handoff-runtime-prepare":
 		return runRecoveryHandoffWorkHost(ctx, args, out)
 	case "container-stop-plan", "container-stop-inspect", "container-stop-apply", "source-stop-plan", "source-stop-inspect", "source-stop-apply", "source-stop-finish-retired":
 		return runRecoveryProcessHost(ctx, args, out)

@@ -103,11 +103,22 @@ func (c *Client) sourceProfile(ctx context.Context, p Intent, image string) (str
 			}
 			continue
 		}
+		if item.Service == "model-fetch" {
+			if !state(row).Stopped || row.State.Status != "exited" || row.State.ExitCode != 0 {
+				return "", nil, sourceError("local_model_fetch_state")
+			}
+			continue
+		}
+		peer, err := c.sourceNetworkPeer(ctx, p, row)
+		if err != nil {
+			return "", nil, err
+		}
 		started, err := time.Parse(time.RFC3339Nano, row.State.StartedAt)
-		if err != nil || started.IsZero() || !row.State.Running || len(row.NetworkSettings.Networks) != 1 {
+		if err != nil || started.IsZero() || !row.State.Running || len(peer.NetworkSettings.Networks) != 1 ||
+			(peer.ID != row.ID && len(row.NetworkSettings.Networks) != 0) {
 			return "", nil, sourceError("runtime_state")
 		}
-		endpoint, ok := row.NetworkSettings.Networks[p.Project+"_default"]
+		endpoint, ok := peer.NetworkSettings.Networks[p.Project+"_default"]
 		if !ok || !fullID.MatchString(endpoint.NetworkID) || !fullID.MatchString(endpoint.EndpointID) {
 			return "", nil, sourceError("network_endpoint")
 		}
@@ -115,8 +126,8 @@ func (c *Client) sourceProfile(ctx context.Context, p Intent, image string) (str
 		if e != nil || !ip.Is4() || ip.IsUnspecified() || ip.IsLoopback() {
 			return "", nil, sourceError("network_address")
 		}
-		active[item.ID] = endpoint.EndpointID
-		addresses[item.ID] = ip.String()
+		active[peer.ID] = endpoint.EndpointID
+		addresses[peer.ID] = ip.String()
 		if network == "" {
 			network = endpoint.NetworkID
 		} else if network != endpoint.NetworkID {
@@ -129,10 +140,18 @@ func (c *Client) sourceProfile(ctx context.Context, p Intent, image string) (str
 			db = item.ID
 			continue
 		}
-		if slices.Contains(endpoint.Aliases, "db") || row.Image != image || !slices.Equal(row.Config.Entrypoint, []string{"/app/bin/platform"}) {
+		if slices.Contains(endpoint.Aliases, "db") {
 			return "", nil, sourceError("runtime_image")
 		}
-		if item.Service == "api" && !slices.Equal(row.Config.Cmd, []string{"serve", "--container-preview", "--listen", "0.0.0.0:8080"}) {
+		if item.Service == "model" {
+			continue
+		}
+		if row.Image != image || !slices.Equal(row.Config.Entrypoint, []string{"/app/bin/platform"}) {
+			return "", nil, sourceError("runtime_image")
+		}
+		if item.Service == "api" &&
+			!slices.Equal(row.Config.Cmd, []string{"serve", "--container-preview", "--listen", "0.0.0.0:8080"}) &&
+			!organizationHTTPSCommand(row.Config.Cmd) {
 			return "", nil, sourceError("api_command")
 		}
 		if item.Service == "worker" {
@@ -360,6 +379,11 @@ func (c *Client) BindSource(ctx context.Context, p Intent, source, snapshot, ima
 		if proved {
 			for i, app := range apps {
 				row, e := c.container(bounded, app.ID, p.Project)
+				if e == nil && identity(row) == app {
+					row, e = c.sourceNetworkPeer(bounded, p, row)
+				} else {
+					e = ErrProfile
+				}
 				if e != nil || observed.Peers["rvg_witness_"+nonces[i]] != row.NetworkSettings.Networks[p.Project+"_default"].IPAddress {
 					proved = false
 					err = sourceError("database_peer")

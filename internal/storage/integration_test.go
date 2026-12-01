@@ -108,6 +108,59 @@ func code(t *testing.T, e error, want string) {
 	}
 }
 
+func TestCreateTaskWithPublishedAgentVersion(t *testing.T) {
+	s, _ := testStore(t)
+	ctx := context.Background()
+	p, _ := identity(t, s, 1_000_000)
+	a := agent(t, s, p)
+	input := domain.CreateTask{Goal: "Compare the offers", AgentID: a.ID, BudgetMicroUSD: 10_000}
+	create := func(key string, wantVersion int) string {
+		t.Helper()
+		raw, err := s.CreateTask(ctx, p, key, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got domain.Task
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		var runVersion int
+		err = s.Pool.QueryRow(ctx, "SELECT agent_version FROM runs WHERE organization_id=$1 AND id=$2 AND task_id=$3", p.OrganizationID, got.CurrentRunID, got.ID).Scan(&runVersion)
+		if err != nil || got.AgentVersion != wantVersion || runVersion != wantVersion {
+			t.Fatalf("task version %d, run version %d, want %d: %v", got.AgentVersion, runVersion, wantVersion, err)
+		}
+		return got.ID
+	}
+	firstID := create("before-publication", 1)
+	_, err := s.Pool.Exec(ctx, `INSERT INTO agents(organization_id,id,name,instructions,model,budget_microusd,version,published)
+		SELECT organization_id,id,name,instructions,model,budget_microusd,v,pub FROM agents
+		CROSS JOIN (VALUES (2,true), (3,false)) AS revisions(v,pub)
+		WHERE organization_id=$1 AND id=$2 AND version=1`, p.OrganizationID, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id := create("before-publication", 1); id != firstID {
+		t.Fatal("unversioned replay created another task")
+	}
+	create("latest", 2)
+	input.AgentVersion = &a.Version
+	pinnedID := create("pin", 1)
+	if id := create("pin", 1); id != pinnedID {
+		t.Fatal("pinned replay created another task")
+	}
+	other, _ := identity(t, s, 1_000_000)
+	_, err = s.CreateTask(ctx, other, "other-org", input)
+	code(t, err, "not_found")
+	for _, tc := range []struct {
+		version   int
+		key, want string
+	}{{2, "pin", "conflict"}, {3, "draft", "not_found"}, {4, "missing", "not_found"}, {0, "zero", "invalid_request"}} {
+		input.AgentVersion = &tc.version
+		_, err = s.CreateTask(ctx, p, tc.key, input)
+		code(t, err, tc.want)
+	}
+}
+
 func TestTenantIsolationAndDurableIdempotency(t *testing.T) {
 	s, dsn := testStore(t)
 	ctx := context.Background()

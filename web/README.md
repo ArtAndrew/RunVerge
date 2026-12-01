@@ -1,6 +1,8 @@
 # Workspace UI
 
-Русский интерфейс React + TypeScript. Использует настоящий API по контракту `../contracts/README.md`. Демонстрационных данных и подмены ошибок фиктивным успехом нет.
+[0.14.0-dev.beta1-organization.15](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15). Установку Workspace с корпоративным входом описывает [руководство администратора](../docs/ORGANIZATION-BUNDLE.md).
+
+Веб-интерфейс на React и TypeScript поддерживает семь языков. Использует настоящий API по контракту `../contracts/README.md`. Демонстрационных данных и подмены ошибок фиктивным успехом нет.
 
 ## Запуск
 

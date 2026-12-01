@@ -5,7 +5,14 @@
 при этом не измеряется. Чтение ответа не становится окончательным счётом
 или подтверждением правильности ответа.
 
-## Предварительная настройка
+## Linux с Docker Compose
+
+В установочном архиве для организации есть готовый профиль Qwen2.5 1.5B.
+Compose скачивает и проверяет веса, запускает модель на CPU и даёт
+исполнителю доступ к ней через loopback. Ключ модели не нужен. Порядок
+установки описан в `docs/ORGANIZATION-BUNDLE.md` архива.
+
+## Установка с отдельным сервером модели
 
 Установите и запустите управляемый вами локальный сервер модели на
 `127.0.0.1`. Нужен совместимый endpoint `/v1/chat/completions` и конкретная
@@ -124,3 +131,13 @@ RunVerge сохраняет идентичность попытки и нуле�
 существующего подключения используйте новую версию по контракту конфигурации;
 для первой установки выберите новый профиль. Тайм-аут клиента не гарантирует
 остановку вычисления на сервере модели.
+
+## Change the response limit in an installed team
+
+For the bundled Qwen CPU model, an organization owner can select a maximum of 256 or 1024 output tokens in Workspace. The longer setting uses the same local model and can take longer. These settings are available when the installer has enrolled the two Qwen destinations. The default is 256 tokens.
+
+1. In organization configuration, create a plan and select one Qwen destination. Pick **Qwen · 1024 tokens** for a longer document or **Qwen · 256 tokens** for short answers. Keep the new version enabled.
+2. Check the current resource version, enter a reason and save the plan. Validate it, approve the change as owner and apply it. Applying the plan does not send anything to the model.
+3. Create a new task with the published Qwen agent. The task records the new connection version. Completed tasks retain their original version, output and decision history.
+
+If an earlier task or team using the active version is still open, finish its review first. A running connection check must also finish before the preset can change. Applying the plan again after the pending work finishes is safe while the plan remains valid.

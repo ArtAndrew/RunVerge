@@ -164,12 +164,12 @@ func (s *Store) ResolveIdentity(ctx context.Context, issuer, subject string) (st
 	return id, nil
 }
 
-const sessionColumns = "t.id,t.token_hash,t.principal_id,t.issuer,t.subject,t.authenticated_at,t.created_at,t.expires_at"
-const currentSessionFrom = " FROM browser_sessions t JOIN identity_mappings i ON i.issuer=t.issuer AND i.subject=t.subject AND recovery_oidc_principal(i.issuer,i.subject,i.principal_id,i.active)=t.principal_id JOIN principals p ON p.id=t.principal_id WHERE t.token_hash=$1 AND NOT t.revoked AND t.expires_at>clock_timestamp() AND p.active AND p.kind='human' AND NOT recovery_historical_principal(p.id)"
+const sessionColumns = "t.id,t.token_hash,t.principal_id,t.issuer,t.subject,t.authenticated_at,t.created_at,t.expires_at,COALESCE(b.client_id,''),COALESCE(b.session_digest,'')"
+const currentSessionFrom = " FROM browser_sessions t JOIN identity_mappings i ON i.issuer=t.issuer AND i.subject=t.subject AND recovery_oidc_principal(i.issuer,i.subject,i.principal_id,i.active)=t.principal_id JOIN principals p ON p.id=t.principal_id LEFT JOIN oidc_browser_session_bindings b ON b.token_hash=t.token_hash WHERE t.token_hash=$1 AND NOT t.revoked AND t.expires_at>clock_timestamp() AND p.active AND p.kind='human' AND NOT recovery_historical_principal(p.id)"
 
 func scanBrowserSession(row scanner) (oidcidentity.BrowserSession, error) {
 	var t oidcidentity.BrowserSession
-	e := row.Scan(&t.ID, &t.TokenHash, &t.PrincipalID, &t.Issuer, &t.Subject, &t.AuthenticatedAt, &t.CreatedAt, &t.ExpiresAt)
+	e := row.Scan(&t.ID, &t.TokenHash, &t.PrincipalID, &t.Issuer, &t.Subject, &t.AuthenticatedAt, &t.CreatedAt, &t.ExpiresAt, &t.OIDCClientID, &t.OIDCSessionDigest)
 	return t, e
 }
 func (s *Store) GetSession(ctx context.Context, tokenHash string) (oidcidentity.BrowserSession, error) {
@@ -191,7 +191,9 @@ func (s *Store) GetSession(ctx context.Context, tokenHash string) (oidcidentity.
 	return t, nil
 }
 func validBrowserSession(t oidcidentity.BrowserSession) bool {
-	return validText(t.ID, 128) && validDigest(t.TokenHash) && validText(t.PrincipalID, 128) && validText(t.Issuer, 2048) && validText(t.Subject, 1024) && !t.AuthenticatedAt.IsZero() && !t.CreatedAt.Before(t.AuthenticatedAt) && t.ExpiresAt.After(t.CreatedAt) && t.ExpiresAt.Sub(t.AuthenticatedAt) <= 24*time.Hour
+	bindingValid := (t.OIDCClientID == "" && t.OIDCSessionDigest == "") ||
+		(validText(t.OIDCClientID, 512) && validDigest(t.OIDCSessionDigest))
+	return bindingValid && validText(t.ID, 128) && validDigest(t.TokenHash) && validText(t.PrincipalID, 128) && validText(t.Issuer, 2048) && validText(t.Subject, 1024) && !t.AuthenticatedAt.IsZero() && !t.CreatedAt.Before(t.AuthenticatedAt) && t.ExpiresAt.After(t.CreatedAt) && t.ExpiresAt.Sub(t.AuthenticatedAt) <= 24*time.Hour
 }
 func lockBrowserAuthority(ctx context.Context, tx pgx.Tx, t oidcidentity.BrowserSession) error {
 	var active bool
@@ -219,6 +221,11 @@ func insertBrowserSession(ctx context.Context, tx pgx.Tx, t oidcidentity.Browser
 	if result.RowsAffected() != 1 {
 		return oidcidentity.ErrSessionInvalid
 	}
+	if t.OIDCSessionDigest != "" {
+		_, e = tx.Exec(ctx, "INSERT INTO oidc_browser_session_bindings(token_hash,client_id,session_digest) VALUES($1,$2,$3)",
+			t.TokenHash, t.OIDCClientID, t.OIDCSessionDigest)
+		return e
+	}
 	return nil
 }
 func loginStoreError(e error) error {
@@ -239,6 +246,9 @@ func (s *Store) CreateSession(ctx context.Context, t oidcidentity.BrowserSession
 		return oidcidentity.ErrLoginStoreUnavailable
 	}
 	defer tx.Rollback(ctx)
+	if e = checkProviderSessionLogin(ctx, tx, t); e != nil {
+		return loginStoreError(e)
+	}
 	if e = lockBrowserAuthority(ctx, tx, t); e != nil {
 		return loginStoreError(e)
 	}
@@ -261,6 +271,9 @@ func (s *Store) RotateSession(ctx context.Context, oldHash string, replacement o
 		return oidcidentity.ErrLoginStoreUnavailable
 	}
 	defer tx.Rollback(ctx)
+	if e = checkProviderSessionLogin(ctx, tx, replacement); e != nil {
+		return loginStoreError(e)
+	}
 	if e = lockBrowserAuthority(ctx, tx, replacement); e != nil {
 		return loginStoreError(e)
 	}
@@ -268,7 +281,9 @@ func (s *Store) RotateSession(ctx context.Context, oldHash string, replacement o
 	if e != nil {
 		return loginStoreError(e)
 	}
-	if old.PrincipalID != replacement.PrincipalID || old.Issuer != replacement.Issuer || old.Subject != replacement.Subject || !old.AuthenticatedAt.Equal(replacement.AuthenticatedAt) || !old.ExpiresAt.Equal(replacement.ExpiresAt) {
+	if old.PrincipalID != replacement.PrincipalID || old.Issuer != replacement.Issuer || old.Subject != replacement.Subject ||
+		old.OIDCClientID != replacement.OIDCClientID || old.OIDCSessionDigest != replacement.OIDCSessionDigest ||
+		!old.AuthenticatedAt.Equal(replacement.AuthenticatedAt) || !old.ExpiresAt.Equal(replacement.ExpiresAt) {
 		return oidcidentity.ErrSessionInvalid
 	}
 	var generation int64

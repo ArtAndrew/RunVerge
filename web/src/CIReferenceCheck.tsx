@@ -10,6 +10,14 @@ export default function CIReferenceCheck({goal, draft, onRepair}: {
 }) {
   const report = useMemo(() => checkCIReferences(goal, draft), [goal, draft])
   if (!report) return null
+  if (report.status === 'archive_unavailable') {
+    return <section className="notice notice-warning ci-reference-check" aria-label={t('Ссылки на журнал CI')}>
+      <div>
+        <p>{t('Журнал CI недоступен. Причина сбоя не подтверждена.')}</p>
+        <a href={report.source} target="_blank" rel="noreferrer">{t('Открыть запуск в GitHub')}</a>
+      </div>
+    </section>
+  }
   const repair = report.status === 'unavailable' ? undefined : report.repair
   const message = {
     unavailable: 'Не удалось разобрать адрес запуска и строки исходного журнала.',

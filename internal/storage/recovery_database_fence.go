@@ -91,11 +91,11 @@ func CaptureRecoveryDatabaseFence(ctx context.Context, admin *pgx.Conn, source, 
 	if err != nil {
 		return empty, err
 	}
-	so, sn, ss, err := witnessRecoveryFenceDatabase(ctx, admin, source)
+	so, sn, ss, err := witnessRecoveryFenceDatabase(ctx, admin, source, "")
 	if err != nil {
 		return empty, err
 	}
-	to, tn, ts, err := witnessRecoveryFenceDatabase(ctx, admin, target)
+	to, tn, ts, err := witnessRecoveryFenceDatabase(ctx, admin, target, "")
 	if err != nil {
 		return empty, err
 	}
@@ -117,7 +117,7 @@ func CaptureRecoveryDatabaseFence(ctx context.Context, admin *pgx.Conn, source, 
 	return intent, nil
 }
 
-func witnessRecoveryFenceDatabase(ctx context.Context, admin *pgx.Conn, s *Store) (uint32, string, RecoveryTargetState, error) {
+func witnessRecoveryFenceDatabase(ctx context.Context, admin *pgx.Conn, s *Store, capturedSourceSchema string) (uint32, string, RecoveryTargetState, error) {
 	c, e := s.Pool.Acquire(ctx)
 	if e != nil {
 		return 0, "", RecoveryTargetState{}, ErrRecoveryDatabaseFence
@@ -131,8 +131,17 @@ func witnessRecoveryFenceDatabase(ctx context.Context, admin *pgx.Conn, s *Store
 	if _, e = tx.Exec(ctx, "SET LOCAL search_path = pg_catalog, pg_temp"); e != nil {
 		return 0, "", RecoveryTargetState{}, ErrRecoveryDatabaseFence
 	}
-	if _, e = validateRecoverySemanticCatalog(ctx, tx, s.runtimeSchema); e != nil {
-		return 0, "", RecoveryTargetState{}, ErrRecoveryDatabaseFence
+	if capturedSourceSchema == "" {
+		if _, e = validateRecoverySemanticCatalog(ctx, tx, s.runtimeSchema); e != nil {
+			return 0, "", RecoveryTargetState{}, ErrRecoveryDatabaseFence
+		}
+	} else {
+		// Only the bound, signed drained source may select a historical
+		// catalogue. Verify it on the very backend the administrator sees.
+		header, _, err := recoverySnapshotInspect(ctx, tx, s.runtimeSchema, nil, true)
+		if err != nil || header.Metadata.SchemaSHA256 != capturedSourceSchema {
+			return 0, "", RecoveryTargetState{}, ErrRecoveryDatabaseFence
+		}
 	}
 	state, e := readRecoveryState(ctx, s.runtimeSchema, tx)
 	if e != nil {

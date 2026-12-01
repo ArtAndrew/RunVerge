@@ -6,7 +6,9 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"strings"
 	"time"
+	"unicode"
 
 	"agentplatform.local/platform/internal/domain"
 	"github.com/jackc/pgx/v5"
@@ -87,6 +89,9 @@ func beginMemberRead(ctx context.Context, s *Store, p domain.Principal, requireD
 	return tx, p, nil
 }
 func (s *Store) MembershipCapabilities(ctx context.Context, p domain.Principal) (domain.MembershipCapabilities, error) {
+	return s.MembershipCapabilitiesWithLogin(ctx, p, domain.LoginPolicyRuntime{})
+}
+func (s *Store) MembershipCapabilitiesWithLogin(ctx context.Context, p domain.Principal, runtime domain.LoginPolicyRuntime) (domain.MembershipCapabilities, error) {
 	var empty domain.MembershipCapabilities
 	tx, p, err := beginMemberRead(ctx, s, p, false)
 	if err != nil {
@@ -94,10 +99,29 @@ func (s *Store) MembershipCapabilities(ctx context.Context, p domain.Principal) 
 	}
 	defer tx.Rollback(ctx)
 	v := domain.MembershipCapabilities{OrganizationID: p.OrganizationID, CanCreateMembers: memberDirectoryPermission(p) == nil, AssignableRoles: memberRoles(p), SelfManagementAllowed: false}
+	v.SSOEnrollmentIssuer, err = memberSSOEnrollmentIssuerTx(ctx, tx, p, runtime)
+	if err != nil {
+		return empty, err
+	}
 	if err = currentActorTx(ctx, tx, p); err != nil {
 		return empty, err
 	}
 	return v, tx.Commit(ctx)
+}
+
+func memberSSOEnrollmentIssuerTx(ctx context.Context, tx pgx.Tx, p domain.Principal, runtime domain.LoginPolicyRuntime) (string, error) {
+	if runtime.TrustedIssuer == "" || p.CredentialKind != BrowserSessionCredential ||
+		policyOwner(p) != nil || memberDirectoryPermission(p) != nil {
+		return "", nil
+	}
+	var probe domain.OrganizationLoginPolicy
+	if err := policyReadinessTx(ctx, tx, p, runtime, &probe); err != nil {
+		return "", err
+	}
+	if !probe.CanRequireOIDC {
+		return "", nil
+	}
+	return runtime.TrustedIssuer, nil
 }
 func (s *Store) Member(ctx context.Context, p domain.Principal, id string) (domain.OrganizationMember, error) {
 	var empty domain.OrganizationMember
@@ -184,8 +208,15 @@ func appendMembershipAuditTx(ctx context.Context, tx pgx.Tx, p domain.Principal,
 	return err
 }
 func (s *Store) CreateMember(ctx context.Context, p domain.Principal, key string, in domain.CreateOrganizationMember) (json.RawMessage, error) {
+	return s.CreateMemberWithLogin(ctx, p, key, in, domain.LoginPolicyRuntime{})
+}
+func (s *Store) CreateMemberWithLogin(ctx context.Context, p domain.Principal, key string, in domain.CreateOrganizationMember, runtime domain.LoginPolicyRuntime) (json.RawMessage, error) {
 	if !validText(in.DisplayName, 120) || !validText(in.Reason, 4096) || !validMemberRole(in.Role) {
 		return nil, domain.Err("invalid_request", "Укажите имя, роль и причину создания участника", 400)
+	}
+	if in.SSO != nil && (!validIssuer(in.SSO.ExpectedIssuer) || !validText(in.SSO.Subject, 255) ||
+		strings.TrimSpace(in.SSO.Subject) != in.SSO.Subject || strings.IndexFunc(in.SSO.Subject, unicode.IsControl) >= 0) {
+		return nil, domain.Err("invalid_request", "Проверьте идентификатор корпоративной учётной записи", 400)
 	}
 	guard := func(ctx context.Context, tx pgx.Tx, p domain.Principal) error {
 		if err := memberDirectoryPermission(p); err != nil {
@@ -194,14 +225,33 @@ func (s *Store) CreateMember(ctx context.Context, p domain.Principal, key string
 		if in.Role == "owner" && p.Role != "owner" {
 			return domain.Forbidden
 		}
+		if in.SSO != nil {
+			issuer, err := memberSSOEnrollmentIssuerTx(ctx, tx, p, runtime)
+			if err != nil {
+				return err
+			}
+			if issuer == "" || issuer != in.SSO.ExpectedIssuer {
+				return domain.Forbidden
+			}
+		}
 		return nil
 	}
 	return s.mutateWithPreAuthorization(ctx, p, "POST /members", key, in, membershipGate, guard, func(ctx context.Context, tx pgx.Tx, p domain.Principal) (any, error) {
 		id := domain.NewID("usr")
-		// Names are labels; no email, global subject, credential or existing
-		// principal supplied by a caller can acquire this new membership.
+		// Allocate a new principal. A supplied subject can only establish a
+		// first binding under the exact issuer verified by the guard.
 		if _, err := tx.Exec(ctx, "INSERT INTO principals(id,name) VALUES($1,$2)", id, "Provisioned organization user"); err != nil {
 			return nil, err
+		}
+		if in.SSO != nil {
+			inserted, err := tx.Exec(ctx, "INSERT INTO identity_mappings(issuer,subject,principal_id) VALUES($1,$2,$3) ON CONFLICT(issuer,subject) DO NOTHING",
+				runtime.TrustedIssuer, in.SSO.Subject, id)
+			if err != nil {
+				return nil, err
+			}
+			if inserted.RowsAffected() != 1 {
+				return nil, domain.Err("conflict", "Этот корпоративный аккаунт уже связан с RunVerge", 409)
+			}
 		}
 		if _, err := tx.Exec(ctx, "INSERT INTO memberships(organization_id,principal_id,display_name,role) VALUES($1,$2,$3,$4)", p.OrganizationID, id, in.DisplayName, in.Role); err != nil {
 			return nil, err

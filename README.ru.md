@@ -2,7 +2,7 @@
 
 **Рабочая среда на вашем сервере для задач, которые выполняют агенты и проверяет команда.**
 
-[**Alpha.8 · Скачать и посмотреть изменения**](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-alpha.8) · [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
+[**0.14.0-dev.beta1-organization.15 · Скачать и посмотреть изменения**](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15) · [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
 
 ![Задача, черновик, назначение проверяющего и сохранённое решение](docs/images/ru/workflow.svg)
 
@@ -10,17 +10,17 @@
 
 ## Запуск на Linux
 
-Для сервера на Intel или AMD скачайте пакет AMD64. Для сервера на Arm возьмите ARM64. Распакуйте архив и загрузите Docker-образ.
+Выберите архив для своего Linux-сервера (AMD64 или ARM64), сверьте SHA-256 и распакуйте его. Для установки нужны Docker Compose, Python 3, сертификат HTTPS и клиент OIDC для корпоративного входа.
 
-```sh
-docker image load -i image.tar.gz
-docker compose -f deploy/pilot.compose.yaml up --no-build --wait --wait-timeout 900
-```
+[Установка и первый вход](docs/ORGANIZATION-BUNDLE.md#install-and-sign-in) · [Управление организациями для провайдера](docs/PROVIDER-API.md)
 
-- **[Командный пилот](docs/COMPOSE-PILOT.md)**. Docker Compose запускает локальную модель на CPU, создаёт владельца и двух участников. Готовый пример покажет, как передать результат на проверку.
-- **[Корпоративный вход](docs/ORGANIZATION-COMPOSE.md)**. Разверните Workspace по HTTPS и подключите свой провайдер OpenID Connect. Привяжите корпоративную учётную запись к участнику и задайте ему роль.
+## Попробуйте вдвоём
 
-При первом запуске пилот скачивает около 1,12 ГБ весов модели. В профиле с HTTPS модель подключается отдельно.
+Сравните два предложения поставщиков. Один сотрудник передаёт агенту условия и назначает коллегу на проверку. Коллега сверяет цены и сроки с оригиналами и принимает результат или просит исправить конкретную ошибку.
+
+[Попробуйте вдвоём](examples/supplier-offers/README.md)
+
+Владелец организации может выбрать для локальной Qwen на CPU предел в 256 или 1024 выходных токена. Он действует для новых задач. Предыдущие черновики и решения коллег сохраняются. [Как задать длину ответа локальной модели](docs/LOCAL-MODELS.md#change-the-response-limit-in-an-installed-team)
 
 ## Для кого RunVerge
 
@@ -44,7 +44,7 @@ LangChain, LangGraph, Deep Agents и DeepSeek Harness помогают собр�
 
 [HTTP API](contracts/openapi.json) · [Python SDK](packages/python-sdk) · [TypeScript SDK](packages/typescript-sdk) · [MCP-адаптер](docs/MCP-ADAPTER.md)
 
-Alpha.8 — предварительный выпуск для новой установки и тестовых данных. Корпоративный вход проверен с отдельным тестовым провайдером. Предыдущий пакет для macOS ARM64 доступен в [alpha.7](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-alpha.7).
+Это предварительный выпуск для тестовых данных. Работу команды проверили на Linux ARM64. Для AMD64 также собран архив.
 
 ## Лицензия
 

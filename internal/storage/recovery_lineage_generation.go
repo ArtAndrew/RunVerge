@@ -66,7 +66,7 @@ func validateRecoveryLineageGenerationIdentity(expected recoveryLineageGeneratio
 		expected.InstallationID == expected.ImportedSourceID || !validRecoveryID(expected.RestoreID, "restore") {
 		return ErrRecoverySnapshotInvalid
 	}
-	if profile.Name == recoveryLineageAdmittedProfile {
+	if recoveryLineageIsAdmitted(profile.Name) {
 		stamp, err := time.Parse(time.RFC3339Nano, expected.AdmissionReceiptTime)
 		if err != nil || stamp.IsZero() || stamp.Format(time.RFC3339Nano) != expected.AdmissionReceiptTime {
 			return ErrRecoverySnapshotInvalid

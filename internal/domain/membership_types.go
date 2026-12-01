@@ -26,12 +26,21 @@ type MembershipCapabilities struct {
 	CanCreateMembers      bool     `json:"can_create_members"`
 	AssignableRoles       []string `json:"assignable_roles"`
 	SelfManagementAllowed bool     `json:"self_management_allowed"`
+	SSOEnrollmentIssuer   string   `json:"sso_enrollment_issuer,omitempty"`
 }
 
 type CreateOrganizationMember struct {
-	DisplayName string `json:"display_name"`
-	Role        string `json:"role"`
-	Reason      string `json:"reason"`
+	DisplayName string               `json:"display_name"`
+	Role        string               `json:"role"`
+	Reason      string               `json:"reason"`
+	SSO         *MemberSSOEnrollment `json:"sso,omitempty"`
+}
+
+// ExpectedIssuer confirms what the owner selected. The live configuration
+// supplies the authority. Subject must match the employee's signed ID token.
+type MemberSSOEnrollment struct {
+	ExpectedIssuer string `json:"expected_issuer"`
+	Subject        string `json:"subject"`
 }
 
 type UpdateOrganizationMember struct {

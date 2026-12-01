@@ -1,0 +1,10 @@
+Compare these two offers for the purchasing team. Show the unit price, order total, delivery time and warranty against our requirements. Quote the source for each finding. Which offer meets all three limits?
+
+[R1] Buy 40 temperature probes. The maximum delivered total is USD 6,200, including freight and taxes.
+[R2] All 40 probes must arrive within 15 calendar days after the order. The warranty must be at least 24 months.
+
+[A1] Alder Instruments offers 40 probes at USD 145 each. Freight and taxes are included.
+[A2] All units arrive within 14 calendar days after the order. Warranty: 24 months.
+
+[B1] Birch Supply offers 40 probes at USD 130 each. Freight and taxes are included.
+[B2] All units arrive within 21 calendar days after the order. Warranty: 36 months.

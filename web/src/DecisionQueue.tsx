@@ -2,6 +2,7 @@
 import type {Task} from './api'
 import {t} from './i18n'
 import {decisionTab, waitingDescription, type DecisionTab} from './taskAttention'
+import {githubCIRunDetails} from './ciReferences'
 import {dateTime} from './format'
 import {BudgetBar, Icon, Status} from './ui'
 
@@ -20,18 +21,22 @@ export default function DecisionQueue({tasks, onOpen, assigned = false}: {
     {tasks.map(task => {
       const tab = decisionTab(task)
       if (!tab) return null
+      const githubRun = task.id.startsWith('tsk_ci_') ? githubCIRunDetails(task.goal) : undefined
+      const title = githubRun ? `${githubRun.repository} · #${githubRun.run}` : task.goal
       return <li key={task.id} className="decision-card">
         <div className="decision-copy">
           <div className="decision-meta"><Status status={task.status} />
+            {githubRun && <span>{t('Попытка')} {githubRun.attempt}</span>}
             <time dateTime={task.created_at}>{dateTime(task.created_at)}</time>
           </div>
-          <h2>{task.goal}</h2>
+          <h2>{title}</h2>
           <p>{t(waitingDescription(task.waiting_reason))}</p>
+          {githubRun?.archiveUnavailable && <p>{t('Журнал CI недоступен. Причина сбоя не подтверждена.')} <a href={githubRun.source} target="_blank" rel="noreferrer">{t('Открыть запуск в GitHub')}</a></p>}
         </div>
         <div className="decision-controls">
           <BudgetBar budget={task.budget_microusd} spent={task.spent_microusd} reserved={task.reserved_microusd} />
           <button className="button button-secondary button-small"
-            aria-label={`${t(tabLabels[tab])} · ${t('Открыть задачу: {value0}', {value0: task.goal})}`}
+            aria-label={`${t(tabLabels[tab])} · ${t('Открыть задачу: {value0}', {value0: title})}`}
             onClick={() => onOpen(task.id, tab)}>
             {t(tabLabels[tab])}<Icon name="arrow" />
           </button>

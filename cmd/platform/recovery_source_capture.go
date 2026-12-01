@@ -55,6 +55,10 @@ func prepareSourceCapture(ctx context.Context, c *recoveryprocess.Client, saved 
 	if m.PlaintextSHA256 != saved.Binding.SnapshotSHA256 || m.Metadata.SourceID != saved.Binding.SourceID || m.Metadata.CutUTC != saved.Capture.SelectedCut {
 		return nil, errors.New("selected source archive changed before capture")
 	}
+	return openSourceCaptureDatabase(ctx, c, saved)
+}
+
+func openSourceCaptureDatabase(ctx context.Context, c *recoveryprocess.Client, saved recoveryProcessFile) (*storage.Store, error) {
 	dsn, err := c.PreflightEvidenceDatabaseURL(ctx, saved.Intent, *saved.Binding)
 	if err != nil {
 		return nil, err

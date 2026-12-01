@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: Elastic-2.0
 // UI copy only. Server and user data are not dictionary input.
 export const enAdmin: Record<string,string> = {
+  "Укажите имя, роль и способ входа нового участника.": "Enter the new member’s name, role, and sign-in method.",
+  "Способ входа": "Sign-in method",
+  "Корпоративная учётная запись": "Corporate account",
+  "Настроить вход позже": "Set up sign-in later",
+  "Идентификатор корпоративной учётной записи": "Corporate account ID",
+  "Возьмите постоянный идентификатор пользователя у администратора входа. В стандартной настройке Keycloak это ID в карточке пользователя.": "Ask your identity administrator for the user’s permanent ID. In a standard Keycloak setup, this is the ID on the user’s profile.",
+  "Проверьте идентификатор корпоративной учётной записи.": "Check the corporate account ID.",
+  "Настройки корпоративного входа изменились. Откройте форму заново.": "The corporate sign-in settings changed. Reopen the form.",
+  "Участник «{p0}» добавлен. Теперь он может войти через корпоративную учётную запись.": "Added {p0}. They can now sign in with their corporate account.",
   "Участник добавлен": "Member added",
   "Доступ изменён": "Access changed",
   "Прежние входы отозваны": "Previous sign-ins revoked",

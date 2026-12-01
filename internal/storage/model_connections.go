@@ -72,7 +72,7 @@ func (s *Store) InstallModelConnection(ctx context.Context, c domain.ModelConnec
 
 // Caller holds the configuration gate and organization row. No I/O or commit.
 func validateModelConnection(c domain.ModelConnection) error {
-	if !validText(c.ID, 128) || !validText(c.OrganizationID, 128) || c.Version < 1 || c.MaxOutputBytes > 262144 || !modelCredentialReference.MatchString(c.CredentialEnvironment) || c.TimeoutMilliseconds < 1 || c.TimeoutMilliseconds > 600000 {
+	if !modelgateway.ModelCredentialAllowed(c) || !validText(c.ID, 128) || !validText(c.OrganizationID, 128) || c.Version < 1 || c.MaxOutputBytes > 262144 || !modelCredentialReference.MatchString(c.CredentialEnvironment) || c.TimeoutMilliseconds < 1 || c.TimeoutMilliseconds > 600000 {
 		return domain.Err("invalid_request", "Некорректный профиль модели или ссылка на секрет", 400)
 	}
 	if _, e := modelruntime.New(&Store{}, RuntimeModelConfig(c, "configuration-validation-only")); e != nil {

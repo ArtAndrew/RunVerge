@@ -1,5 +1,14 @@
 // SPDX-License-Identifier: Elastic-2.0
 export const ptBRAdmin: Record<string, string> = {
+  "Укажите имя, роль и способ входа нового участника.": "Informe o nome, a função e a forma de login do novo membro.",
+  "Способ входа": "Forma de login",
+  "Корпоративная учётная запись": "Conta corporativa",
+  "Настроить вход позже": "Configurar o login depois",
+  "Идентификатор корпоративной учётной записи": "Identificador da conta corporativa",
+  "Возьмите постоянный идентификатор пользователя у администратора входа. В стандартной настройке Keycloak это ID в карточке пользователя.": "Peça ao administrador de identidades o identificador permanente do usuário. Na configuração padrão do Keycloak, é o ID no cadastro do usuário.",
+  "Проверьте идентификатор корпоративной учётной записи.": "Confira o identificador da conta corporativa.",
+  "Настройки корпоративного входа изменились. Откройте форму заново.": "As configurações de login corporativo mudaram. Abra o formulário novamente.",
+  "Участник «{p0}» добавлен. Теперь он может войти через корпоративную учётную запись.": "{p0} foi adicionado à organização e já pode entrar com a conta corporativa.",
   "Участник добавлен": "Membro adicionado",
   "Доступ изменён": "Acesso alterado",
   "Прежние входы отозваны": "Logins anteriores revogados",

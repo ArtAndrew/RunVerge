@@ -2,7 +2,7 @@
 import {t} from './i18n'
 import {useEffect,useRef,useState,type FormEvent} from 'react'
 import {ApiClient,ApiError,type CurrentIdentity} from './api'
-import {canAdminMembers,canManageMember,createMemberPayload,updateMemberPayload,memberHasChanges,memberText,membershipRoles,type MembershipRole,type OrganizationMember,type MembershipCapabilities,type MembershipAuditEntry} from './members'
+import {canAdminMembers,canManageMember,createMemberPayload,updateMemberPayload,memberHasChanges,memberText,membershipRoles,validMemberSSOSubject,type CreateMember,type MembershipRole,type OrganizationMember,type MembershipCapabilities,type MembershipAuditEntry} from './members'
 import {dateTime} from './format'
 import {EmptyState,ErrorNotice,Icon,Loading,Modal} from './ui'
 import './OrganizationMembers.css'
@@ -10,7 +10,7 @@ import './OrganizationMembers.css'
 // Translate trusted display maps only; preserve unknown server values.
 const adminLabel=(labels:Record<string,string>,key:string)=>Object.hasOwn(labels,key)?t(labels[key]):undefined
 
-type Dialog={kind:'create'}|{kind:'update'|'revoke';member:OrganizationMember}
+type Dialog={kind:'create';issuer:string}|{kind:'update'|'revoke';member:OrganizationMember}
 const unique=(items:OrganizationMember[])=>[...new Map(items.map(v=>[v.principal_id,v])).values()]
 const actions:Record<string,string>={'member.created':'Участник добавлен','member.updated':'Доступ изменён','member.credentials_revoked':'Прежние входы отозваны'}
 export default function OrganizationMembers({api,identity,onIdentity,onUnauthenticated}:{api:ApiClient;identity:CurrentIdentity;onIdentity:(next:CurrentIdentity)=>void;onUnauthenticated:()=>void}){
@@ -19,6 +19,7 @@ export default function OrganizationMembers({api,identity,onIdentity,onUnauthent
  const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState<unknown>(),[refresh,setRefresh]=useState(0),[notice,setNotice]=useState('')
  const [filter,setFilter]=useState('all'),[search,setSearch]=useState(''),[dialog,setDialog]=useState<Dialog|null>(null),[modalError,setModalError]=useState<unknown>(),[submitted,setSubmitted]=useState(false)
  const [name,setName]=useState(''),[selectedRole,setRole]=useState<MembershipRole>('viewer'),[active,setActive]=useState(true),[reason,setReason]=useState('')
+ const [signIn,setSignIn]=useState('later'),[subject,setSubject]=useState('')
  const callbacks=useRef({onIdentity,onUnauthenticated});callbacks.current={onIdentity,onUnauthenticated}
  const currentApi=useRef(api);currentApi.current=api
  const pages=useRef(1),auditPages=useRef(1)
@@ -49,19 +50,53 @@ export default function OrganizationMembers({api,identity,onIdentity,onUnauthent
  async function moreAudit(){if(!auditCursor)return;const owner=api;setBusy(true);try{await freshIdentity();const page=await api.membershipAudit(auditPrincipal,auditCursor);if(currentApi.current!==owner)return;auditPages.current+=1;setAudit(v=>[...new Map([...v,...page.data].map(item=>[item.id,item])).values()]);setAuditCursor(page.next_cursor)}catch(cause){setError(cause);denied(cause)}finally{setBusy(false)}}
  async function begin(kind:'create'|'update'|'revoke',member?:OrganizationMember){setBusy(true);setError(undefined);setNotice('');try{
   const me=await freshIdentity();let next:Dialog
-  if(kind==='create'){const caps=await api.membershipCapabilities();setCapabilities(caps);if(!caps.can_create_members||!caps.assignable_roles.length)throw new ApiError(t("Создание участника сейчас запрещено."),'forbidden');setRole(caps.assignable_roles.includes('viewer')?'viewer':caps.assignable_roles[0]);setName('');setActive(true);next={kind}}
+  if(kind==='create'){
+   const caps=await api.membershipCapabilities()
+   setCapabilities(caps)
+   if(!caps.can_create_members||!caps.assignable_roles.length)throw new ApiError(t("Создание участника сейчас запрещено."),'forbidden')
+   const issuer=caps.sso_enrollment_issuer??''
+   const defaultRole=issuer?'member':'viewer'
+   setRole(caps.assignable_roles.includes(defaultRole)?defaultRole:caps.assignable_roles[0])
+   setSignIn(issuer?'corporate':'later')
+   setSubject('')
+   setName('')
+   setActive(true)
+   next={kind,issuer}
+  }
   else{const fresh=await api.member(member!.principal_id);setMembers(rows=>unique([...rows,fresh]));if(!canManageMember(me,fresh,kind==='update'?'update':'revoke_credentials'))throw new ApiError(t("Этим участником должен управлять другой уполномоченный администратор."),'forbidden');next={kind,member:fresh};setName(fresh.display_name);setRole(fresh.role);setActive(fresh.active)}
   setReason('');setSubmitted(false);setModalError(undefined);setDialog(next)
  }catch(cause){setError(cause);denied(cause)}finally{setBusy(false)}}
  async function submit(event:FormEvent){event.preventDefault();if(!dialog||busy||submitted)return;const snapshot=dialog,owner=api;setBusy(true);setModalError(undefined)
+  const corporate=snapshot.kind==='create'&&Boolean(snapshot.issuer)&&signIn==='corporate'
   try{
    const me=await freshIdentity();let result:OrganizationMember
-   if(snapshot.kind==='create'){const caps=await api.membershipCapabilities();setCapabilities(caps);if(!caps.can_create_members)throw new ApiError(t("Создание участника сейчас запрещено."),'forbidden');const payload=createMemberPayload(name,selectedRole,reason,caps.assignable_roles);setSubmitted(true);result=await api.createMember(payload)}
+   if(snapshot.kind==='create'){
+    const caps=await api.membershipCapabilities()
+    setCapabilities(caps)
+    if(!caps.can_create_members)throw new ApiError(t("Создание участника сейчас запрещено."),'forbidden')
+    const payload:CreateMember=createMemberPayload(name,selectedRole,reason,caps.assignable_roles)
+    if(corporate){
+     if(caps.sso_enrollment_issuer!==snapshot.issuer)throw new ApiError(t("Настройки корпоративного входа изменились. Откройте форму заново."),'conflict')
+     if(!validMemberSSOSubject(subject))throw new Error(t("Проверьте идентификатор корпоративной учётной записи."))
+     payload.sso={expected_issuer:snapshot.issuer,subject}
+    }
+    setSubmitted(true)
+    result=await api.createMember(payload)
+   }
    else{const fresh=await api.member(snapshot.member.principal_id);setMembers(rows=>unique([...rows,fresh]));if(fresh.version!==snapshot.member.version)throw new ApiError(t("Карточка уже изменена. Проверьте новую версию перед отдельным сохранением."),'conflict');if(!canManageMember(me,fresh,snapshot.kind==='update'?'update':'revoke_credentials'))throw new ApiError(t("Право на это действие больше не действует."),'forbidden')
     if(snapshot.kind==='update'){const payload=updateMemberPayload(fresh,name,selectedRole,active,reason);setSubmitted(true);result=await api.updateMember(fresh.principal_id,payload)}
     else{if(!memberText(reason,4096))throw new Error("Укажите причину отзыва до 4096 байт UTF-8.");setSubmitted(true);result=await api.revokeMemberCredentials(fresh.principal_id,{expected_version:fresh.version,reason})}}
    if(currentApi.current!==owner)return
-   setMembers(rows=>unique([...rows,result]));setDialog(null);setNotice(snapshot.kind==='create'?t("Участник «{p0}» добавлен. Вход нужно настроить отдельно.", {p0:String(result.display_name)}):snapshot.kind==='revoke'?t("Прежние входы в эту организацию отозваны. Независимые разрешения задач продолжают действовать."):t("Изменения доступа сохранены."));setRefresh(v=>v+1)
+   setMembers(rows=>unique([...rows,result]))
+   setDialog(null)
+   if(snapshot.kind==='create'){
+    setSubject('')
+    const values={p0:result.display_name}
+    setNotice(corporate?t("Участник «{p0}» добавлен. Теперь он может войти через корпоративную учётную запись.",values):t("Участник «{p0}» добавлен. Вход нужно настроить отдельно.",values))
+   }else{
+    setNotice(snapshot.kind==='revoke'?t("Прежние входы в эту организацию отозваны. Независимые разрешения задач продолжают действовать."):t("Изменения доступа сохранены."))
+   }
+   setRefresh(v=>v+1)
   }catch(cause){if(currentApi.current!==owner)return;setModalError(cause);denied(cause);if(cause instanceof ApiError&&['forbidden','unauthenticated'].includes(cause.code)){try{callbacks.current.onIdentity(await api.currentIdentity())}catch{/* Do not replay a rejected mutation. */}}}
   finally{if(currentApi.current===owner)setBusy(false)}
  }
@@ -80,11 +115,20 @@ export default function OrganizationMembers({api,identity,onIdentity,onUnauthent
    <p className="aside-note">{t("Показано ")}{members.length} {t(" загруженных участников. Сервер защищает последнего активного владельца; страница не вычисляет это по списку. Имена действуют только внутри этой организации.")}</p>
   </section>
   <section className="panel membership-audit"><div className="panel-title"><h2>{t("История доступа")}</h2>{auditPrincipal&&<button className="button button-small button-secondary" onClick={()=>selectAudit(undefined)}>{t("Вся организация")}</button>}</div>{auditPrincipal&&<p className="digest">{t("Участник: ")}{members.find(v=>v.principal_id===auditPrincipal)?.display_name??auditPrincipal}</p>}{audit.length?<ol>{audit.map(entry=><li key={entry.id}><strong>{adminLabel(actions,entry.action)??entry.action}</strong><p>{entry.reason}</p><p className="muted">{dateTime(entry.created_at)} {t(" · Кто: ")}{members.find(v=>v.principal_id===entry.actor_id)?.display_name??entry.actor_id} {t(" · Участник: ")}{members.find(v=>v.principal_id===entry.target_principal_id)?.display_name??entry.target_principal_id}</p><details><summary>{t("Изменения")}</summary>{entry.before&&<p>{t("До: ")}{entry.before.display_name} · {adminLabel(membershipRoles,entry.before.role)} · {entry.before.active?t("включён"):t("отключён")} · v{entry.before.version}</p>}<p>{t("После: ")}{entry.after.display_name} · {adminLabel(membershipRoles,entry.after.role)} · {entry.after.active?t("включён"):t("отключён")} · v{entry.after.version}</p></details></li>)}</ol>:<p className="muted">{t("В выбранной истории пока нет записей.")}</p>}{auditCursor&&<button className="button button-secondary" disabled={busy} onClick={()=>void moreAudit()}>{t("Загрузить ещё историю")}</button>}</section>
-  {dialog&&<Modal title={dialog.kind==='create'?t("Добавить локального участника"):dialog.kind==='update'?t("Изменить доступ участника"):t("Отозвать прежние входы")} description={dialog.kind==='create'?t("Будет создана новая локальная учётная запись без привязки по email. Это не отправка приглашения."):dialog.kind==='revoke'?t("Прежние ключи и сессии перестанут давать доступ только к этой организации. Роль и членство останутся прежними."):t("Изменения применятся к этой организации после подтверждения сервера.")} busy={busy} onClose={()=>{if(!busy)setDialog(null)}}><form className="modal-form" onSubmit={submit}><ErrorNotice error={modalError}/>{changed&&<p className="notice notice-warning">{t("Карточка изменилась. Ваш текст остаётся в этом окне. Закройте его и откройте актуальную карточку для нового решения.")}</p>}
+  {dialog&&<Modal title={dialog.kind==='create'?(dialog.issuer?t("Добавить участника"):t("Добавить локального участника")):dialog.kind==='update'?t("Изменить доступ участника"):t("Отозвать прежние входы")} description={dialog.kind==='create'?(dialog.issuer?t("Укажите имя, роль и способ входа нового участника."):t("Будет создана новая локальная учётная запись без привязки по email. Это не отправка приглашения.")):dialog.kind==='revoke'?t("Прежние ключи и сессии перестанут давать доступ только к этой организации. Роль и членство останутся прежними."):t("Изменения применятся к этой организации после подтверждения сервера.")} busy={busy} onClose={()=>{if(!busy)setDialog(null)}}><form className="modal-form" onSubmit={submit}><ErrorNotice error={modalError}/>{changed&&<p className="notice notice-warning">{t("Карточка изменилась. Ваш текст остаётся в этом окне. Закройте его и откройте актуальную карточку для нового решения.")}</p>}
    {dialog.kind!=='revoke'&&<><label className="field"><span>{t("Имя в организации")}</span><input aria-label={t("Имя в организации")} value={name} onChange={e=>setName(e.target.value)} required autoComplete="off"/><small>{t("До 120 байт UTF-8. Имя не связывает существующие учётные записи.")}</small></label><label className="field"><span>{t("Роль участника")}</span><select aria-label={t("Роль участника")} value={selectedRole} onChange={e=>setRole(e.target.value as MembershipRole)}>{allowedRoles.map(role=><option key={role} value={role}>{adminLabel(membershipRoles,role)}</option>)}</select></label></>}
    {dialog.kind==='update'&&<><label className="check-row"><input type="checkbox" checked={active} onChange={e=>setActive(e.target.checked)}/><span>{t("Разрешить доступ в эту организацию")}</span></label><p className="notice notice-info">{t("Смена роли сохраняет вход с новыми правами. Отключение и повторное включение потребуют нового входа и не восстановят прежние разрешения задач. Уже допущенные к отправке или отправленные действия не отменяются; неизвестные расходы сохраняются.")}</p></>}
    {dialog.kind==='revoke'&&<p className="notice notice-warning">{t("Независимые разрешения автоматизации задач продолжат действовать. Чтобы остановить такую работу, отключите участника или отзовите конкретное разрешение задачи. Доступ этого человека в другие организации не меняется.")}</p>}
-   {dialog.kind==='create'&&<p className="notice notice-info">{t("После создания администратор сервера отдельно настраивает вход. Пароль, токен и внешняя учётная запись здесь не создаются и не показываются.")}</p>}
+   {dialog.kind==='create'&&dialog.issuer&&<>
+    <label className="field"><span>{t("Способ входа")}</span><select value={signIn} onChange={e=>setSignIn(e.target.value)}><option value="corporate">{t("Корпоративная учётная запись")}</option><option value="later">{t("Настроить вход позже")}</option></select></label>
+    {signIn==='corporate'&&<label className="field">
+     <span>{t("Идентификатор корпоративной учётной записи")}</span>
+     <input value={subject} onChange={e=>setSubject(e.target.value)} autoComplete="off" spellCheck={false} required/>
+     <small>{t("Возьмите постоянный идентификатор пользователя у администратора входа. В стандартной настройке Keycloak это ID в карточке пользователя.")}</small>
+     <small className="digest">{dialog.issuer}</small>
+    </label>}
+   </>}
+   {dialog.kind==='create'&&(!dialog.issuer||signIn==='later')&&<p className="notice notice-info">{t("После создания администратор сервера отдельно настраивает вход. Пароль, токен и внешняя учётная запись здесь не создаются и не показываются.")}</p>}
    <label className="field"><span>{t("Причина изменения доступа")}</span><textarea aria-label={t("Причина изменения доступа")} value={reason} onChange={e=>setReason(e.target.value)} rows={3} required/></label>{unchanged&&<p className="muted">{t("Измените имя, роль или состояние, чтобы сохранить новую запись.")}</p>}{submitted&&Boolean(modalError)&&<p className="notice notice-warning">{t("Автоматического повтора нет. Закройте окно и проверьте карточку и историю перед новым действием.")}</p>}
    <div className="modal-footer"><button type="button" className="button button-secondary" disabled={busy} onClick={()=>setDialog(null)}>{t("Отмена")}</button><button className={`button ${dialog.kind==='revoke'?'button-danger':'button-primary'}`} disabled={busy||submitted||Boolean(changed)||Boolean(unchanged)||!reason.trim()}>{dialog.kind==='create'?t("Добавить участника"):dialog.kind==='revoke'?t("Подтвердить отзыв входов"):t("Сохранить доступ")}</button></div>
   </form></Modal>}

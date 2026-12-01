@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Elastic-2.0
+# Opt in after configuring the organization and creating the CI service account.
+services:
+  api:
+    environment:
+      RUNVERGE_GITHUB_CI_CONFIG: /run/runverge/github-ci/receiver.json
+    volumes:
+      - type: bind
+        source: ${RUNVERGE_PRIVATE_DIR:-./private}/github-ci/receiver.json
+        target: /run/runverge/github-ci/receiver.json
+        read_only: true
+        bind:
+          create_host_path: false
+  worker:
+    env_file:
+      - path: ${RUNVERGE_PRIVATE_DIR:-./private}/github-ci/comment.env
+        required: false

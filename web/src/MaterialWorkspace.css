@@ -10,3 +10,6 @@
 .material-conflict {border:1px solid #ead6a9;background:#fffbf2;border-radius:8px;padding:14px;display:grid;gap:12px;min-width:0;font-size:12px}
 .material-editor-actions {display:flex;gap:10px;flex-wrap:wrap}.material-history>div {display:flex;gap:10px;align-items:center;justify-content:space-between;margin-top:12px;font-size:11px}.material-history span{min-width:0;overflow-wrap:anywhere}
 @media(max-width:600px){.material-head{align-items:flex-start;flex-direction:column}.material-editor-actions>.button{width:100%}.material-history>div{align-items:flex-start;flex-direction:column}}
+
+.team-draft-edit { display: grid; justify-items: start; gap: .65rem; }
+.team-draft-edit details { width: 100%; }

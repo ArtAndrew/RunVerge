@@ -3,6 +3,7 @@ import {t, getIntlLocale} from './i18n'
 import {useEffect, useMemo, useState} from 'react'
 import type {Artifact, Task} from './api'
 import {exactTextBytes, parseTeamResult, teamMemberLabels, teamPatternLabels, teamResultLimits} from './teamManifest'
+import {OutputLimitNotice, teamOutputLimited} from './ModelOutputWarning'
 import './TeamResult.css'
 
 export function isTeamResultArtifact(artifact: Artifact): boolean {
@@ -50,11 +51,12 @@ export default function TeamResult({artifact, children = [], onOpenTask, content
       <ol className="team-result-members">{manifest.members.map((member, index) => {
         const child = children.find(task => task.id === member.task_id && task.organization_id === artifact.organization_id && task.parent_id === artifact.task_id)
         return <li className="team-result-member" key={member.id}>
-          <div className="team-member-heading"><span className="team-member-number">{index + 1}</span><div><h4>{member.id}</h4>{child && <p>{child.goal}</p>}</div><span className={`team-member-state ${member.result ? 'included' : 'omitted'}`}>{t(teamMemberLabels[member.status])}</span></div>
+          <div className="team-member-heading"><span className="team-member-number">{index + 1}</span><div><h4>{manifest.pattern === 'delegate_verify' ? t(index === 0 ? 'Исполнитель' : 'Проверяющий') : member.id}</h4>{child && <p>{child.goal}</p>}</div><span className={`team-member-state ${member.result ? 'included' : 'omitted'}`}>{t(teamMemberLabels[member.status])}</span></div>
           {member.result ? <>
             <p className="team-source-caption">{t("Один закреплённый источник · материал v")}{member.result.artifact_version}</p>
+            {teamOutputLimited(artifact, member.result.artifact_id) && <OutputLimitNotice/>}
             <ExactText content={member.result.content} label={t("Открыть точный текст участника")} name={`${member.id}-v${member.result.artifact_version}.txt`}/>
-            <details className="team-source-metadata"><summary>{t("Версия и ссылки на источник")}</summary><dl className="technical-ids"><div><dt>{t("Материал")}</dt><dd>{member.result.artifact_id} · v{member.result.artifact_version}</dd></div><div><dt>{t("Черновик")}</dt><dd>{member.result.candidate_id}</dd></div><div><dt>{t("Попытка")}</dt><dd>{member.run_id}</dd></div><div><dt>{t("SHA-256 из артефакта")}</dt><dd>{member.result.content_digest}</dd></div></dl></details>
+            <details className="team-source-metadata"><summary>{t("Версия и ссылки на источник")}</summary><dl className="technical-ids"><div><dt>{t("Участник")}</dt><dd>{member.id}</dd></div><div><dt>{t("Материал")}</dt><dd>{member.result.artifact_id} · v{member.result.artifact_version}</dd></div><div><dt>{t("Черновик")}</dt><dd>{member.result.candidate_id}</dd></div><div><dt>{t("Попытка")}</dt><dd>{member.run_id}</dd></div><div><dt>{t("SHA-256 из артефакта")}</dt><dd>{member.result.content_digest}</dd></div></dl></details>
           </> : <p className="team-member-omission">{t("Материал этого участника не включён в общий результат.")}</p>}
           {onOpenTask && (child ? <button type="button" className="button button-small button-secondary" onClick={() => onOpenTask(child.id)}>{t("Открыть задачу участника")}</button> : <p className="muted team-child-unavailable">{t("Задача участника не загружена в текущем списке. Её доступность проверяет сервер.")}</p>)}
         </li>

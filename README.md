@@ -2,7 +2,7 @@
 
 **A self-hosted workspace for teams that give agents tasks and review what comes back.**
 
-[**Alpha.8 · Downloads and release notes**](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-alpha.8) · [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
+[**0.14.0-dev.beta1-organization.15 · Downloads and release notes**](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15) · [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
 
 ![Task, draft, assignment, review and saved decision](docs/images/workflow.svg)
 
@@ -10,17 +10,17 @@ Give an agent source material and a task. Send its saved draft to a colleague. T
 
 ## Run it on Linux
 
-Download the AMD64 package for Intel or AMD servers, or ARM64 for an Arm server. Unpack it and load the Docker image.
+Choose the archive for your Linux server (AMD64 or ARM64). Check its SHA-256, unpack it and prepare your HTTPS certificate and OIDC client. The installer uses Docker Compose and Python 3.
 
-```sh
-docker image load -i image.tar.gz
-docker compose -f deploy/pilot.compose.yaml up --no-build --wait --wait-timeout 900
-```
+[Install and sign in](docs/ORGANIZATION-BUNDLE.md#install-and-sign-in) · [Provider operations](docs/PROVIDER-API.md)
 
-- **[Team pilot](docs/COMPOSE-PILOT.md)**. Start Docker Compose with a local CPU model, an owner and two member accounts. Try the supplied draft and review task with test data.
-- **[Organization sign-in](docs/ORGANIZATION-COMPOSE.md)**. Use HTTPS and your OpenID Connect provider. Link each corporate account to a RunVerge member and set its role.
+## Try it with a colleague
 
-The local pilot downloads about 1.12 GB of model weights on first startup. The HTTPS profile uses a model you configure separately.
+Compare two supplier offers. One person gives the agent the terms, then assigns its draft to a colleague who checks the prices and delivery dates and accepts it or asks for a correction.
+
+[Try it with a colleague](examples/supplier-offers/README.md)
+
+An owner can set the local Qwen CPU model to 256 or 1024 output tokens for new tasks. Changing the setting keeps earlier drafts and review decisions intact. [Choose how long the local model can answer](docs/LOCAL-MODELS.md#change-the-response-limit-in-an-installed-team)
 
 ## Who it is for
 
@@ -44,7 +44,7 @@ LangChain, LangGraph, Deep Agents and DeepSeek Harness give you ways to build or
 
 [HTTP API](contracts/openapi.json) · [Python SDK](packages/python-sdk) · [TypeScript SDK](packages/typescript-sdk) · [MCP adapter](docs/MCP-ADAPTER.md)
 
-Alpha.8 is a preview for fresh installations and test data. The SSO workflow was exercised with an isolated test issuer. For the earlier macOS ARM64 download, see [alpha.7](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-alpha.7).
+This is a development preview for test data. The team workflow was exercised on Linux ARM64. An AMD64 archive is also available.
 
 ## License
 

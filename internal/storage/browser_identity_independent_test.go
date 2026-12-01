@@ -377,6 +377,49 @@ func TestIndependentBrowserSessionDoesNotRevokeBearerCredential(t *testing.T) {
 	_, e := s.GetSession(ctx, x.TokenHash)
 	independentIdentityError(t, e, oidcidentity.ErrSessionInvalid)
 }
+
+func TestProviderLogoutDurableScopeAndPendingLogin(t *testing.T) {
+	s, _ := testStore(t)
+	ctx := context.Background()
+	p, bootstrap := identity(t, s, 1000)
+	base := independentSession(t, s, p, "keycloak-employee", time.Hour)
+	newSession := func(client, sid string) oidcidentity.BrowserSession {
+		session := base
+		session.ID = domain.NewID("ses")
+		session.TokenHash = Hash([]byte(session.ID))
+		session.OIDCClientID, session.OIDCSessionDigest = client, Hash([]byte(sid))
+		return session
+	}
+	revoked := newSession("workspace", "provider-session")
+	unaffected := newSession("other-client", "provider-session")
+	for _, session := range []oidcidentity.BrowserSession{revoked, unaffected} {
+		if err := s.CreateSession(ctx, session, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rotated := newSession("workspace", "provider-session")
+	if err := s.RotateSession(ctx, revoked.TokenHash, rotated); err != nil {
+		t.Fatal(err)
+	}
+	event := oidcidentity.ProviderSessionLogout{Issuer: rotated.Issuer, ClientID: rotated.OIDCClientID, SessionDigest: rotated.OIDCSessionDigest}
+	if err := s.RevokeProviderSession(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	_, err := s.GetSession(ctx, rotated.TokenHash)
+	independentIdentityError(t, err, oidcidentity.ErrSessionInvalid)
+	independentIdentityError(t, s.CreateSession(ctx, newSession("workspace", "provider-session"), ""), oidcidentity.ErrSessionInvalid)
+	if _, err := s.GetSession(ctx, unaffected.TokenHash); err != nil {
+		t.Fatal("logout reached another OIDC client", err)
+	}
+	event.SessionDigest = Hash([]byte("before-first-cookie"))
+	if err := s.RevokeProviderSession(ctx, event); err != nil {
+		t.Fatal(err)
+	}
+	independentIdentityError(t, s.CreateSession(ctx, newSession("workspace", "before-first-cookie"), ""), oidcidentity.ErrSessionInvalid)
+	if _, err := s.Authenticate(ctx, bootstrap.Token, p.OrganizationID); err != nil {
+		t.Fatal("provider logout reached a bearer credential", err)
+	}
+}
 func TestIndependentBrowserIdentityConcurrentLinkDoesNotReassign(t *testing.T) {
 	s, _ := testStore(t)
 	ctx := context.Background()

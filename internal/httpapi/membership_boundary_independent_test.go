@@ -172,6 +172,68 @@ func TestIndependentMembershipHTTPEnforcesOwnerSelfTenantAndCSRFAuthority(t *tes
 	f.request("POST", "/api/v1/members", `{"display_name":"No admin","role":"member","reason":"Current role check"}`, independentMembershipHTTPBearer(raw), 403)
 }
 
+func TestWorkspaceSSOMemberEnrollmentUsesExactOwnerAndIssuer(t *testing.T) {
+	f := independentBrowserAPI(t)
+	ctx := context.Background()
+	const path = "/api/v1/members"
+	var issuer string
+	if err := f.store.Pool.QueryRow(ctx, "SELECT issuer FROM identity_mappings WHERE principal_id=$1", f.bootstrap.PrincipalID).Scan(&issuer); err != nil {
+		t.Fatal(err)
+	}
+	const subject = "fixture-permanent-employee"
+	in := domain.CreateOrganizationMember{DisplayName: "Enrolled colleague", Role: "member", Reason: "Approved access",
+		SSO: &domain.MemberSSOEnrollment{ExpectedIssuer: issuer, Subject: subject}}
+	send := func(change func(*http.Request), want int) []byte {
+		t.Helper()
+		raw, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, body := f.request("POST", path, string(raw), change, want)
+		return body
+	}
+	_, ready := f.request("GET", path+"/capabilities", "", nil, 200)
+	var caps struct {
+		Data domain.MembershipCapabilities `json:"data"`
+	}
+	if err := json.Unmarshal(ready, &caps); err != nil || caps.Data.SSOEnrollmentIssuer != issuer {
+		t.Fatal("owner capability did not identify the configured issuer", err)
+	}
+	_, ready = f.request("GET", path+"/capabilities", "", independentMembershipHTTPBearer(f.bootstrap.Token), 200)
+	if bytes.Contains(ready, []byte("sso_enrollment_issuer")) {
+		t.Fatal("bearer received browser enrollment capability")
+	}
+	send(independentMembershipHTTPBearer(f.bootstrap.Token), 403)
+	in.SSO.ExpectedIssuer = "https://different.example.test"
+	send(nil, 403)
+	in.SSO.ExpectedIssuer = issuer
+	replay := func(r *http.Request) { r.Header.Set("Idempotency-Key", "workspace-sso-member") }
+	body := send(replay, 201)
+	member := independentMembershipHTTPDecode(t, body)
+	independentMembershipPublicShape(t, body, subject)
+	if got := independentMembershipHTTPDecode(t, send(replay, 201)); got.PrincipalID != member.PrincipalID {
+		t.Fatal("same-key replay created another membership")
+	}
+	send(nil, 409)
+	foreign := func(r *http.Request) { r.Header.Set("X-Organization-ID", f.other.OrganizationID) }
+	send(foreign, 401)
+
+	resolved, err := f.store.ResolveIdentity(ctx, issuer, subject)
+	if err != nil || resolved != member.PrincipalID {
+		t.Fatal("first mapping did not resolve to the new member", err)
+	}
+	var audit, principals int
+	err = f.store.Pool.QueryRow(ctx, "SELECT (SELECT count(*) FROM organization_membership_audit WHERE organization_id=$1),(SELECT count(*) FROM principals)",
+		f.bootstrap.OrganizationID).Scan(&audit, &principals)
+	if err != nil || audit != 1 || principals != 3 {
+		t.Fatal("failed or repeated enrollment left partial writes", audit, principals, err)
+	}
+	_, history := f.request("GET", "/api/v1/membership-audit", "", nil, 200)
+	if bytes.Contains(history, []byte(subject)) {
+		t.Fatal("audit exposed the private subject")
+	}
+}
+
 func TestIndependentMembershipHTTPReenablePreservesOtherOrgAndRequiresFreshLogin(t *testing.T) {
 	f := independentBrowserAPI(t)
 	v := independentMembershipHTTPCreate(t, f, "Shared browser principal", "member")

@@ -1,0 +1,15 @@
+{
+  "id": "purchasing_policy",
+  "version": 1,
+  "name": "Purchasing policy",
+  "description": "Read the current purchasing policy. Cite its section when answering a question about approval limits.",
+  "destination": "Purchasing team's document service",
+  "provider": "purchasing-documents",
+  "price_version": "internal-zero-v1",
+  "max_call_usd": "0",
+  "endpoint": "https://documents.example.invalid/mcp",
+  "remote_tool": "read_document",
+  "input_schema_json": "{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}",
+  "allow_private_network": false,
+  "require_distinct_approver": false
+}

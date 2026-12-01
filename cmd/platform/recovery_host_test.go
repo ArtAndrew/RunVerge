@@ -68,6 +68,42 @@ func TestRecoveryProcessHostReadsSavedBearerAdmission(t *testing.T) {
 	}
 }
 
+func TestRecoveryProcessHostScopesBindOneSSOIdentityAcrossOrganizations(t *testing.T) {
+	target := recoveryHostTarget{
+		DatabaseURL: "postgres://fixture:example@127.0.0.1:5432/owned?sslmode=disable",
+		RestoreID:   domain.NewID("restore"),
+	}
+	var scopes recoveryWorkScopeFile
+	if err := decodePrivateJSON([]byte(`{
+	  "owners":[
+	    {"organization_id":"org_b","display_name":"Shared employee","oidc_issuer":"https://identity.example.test","oidc_subject":"employee"},
+	    {"organization_id":"org_a","display_name":"Separate owner"}
+	  ],
+	  "members":[{"organization_id":"org_a","display_name":"Shared employee","oidc_issuer":"https://identity.example.test","oidc_subject":"employee"}]
+	}`), &scopes); err != nil {
+		t.Fatal(err)
+	}
+	build := func() (recoveryWorkFile, error) {
+		return newRecoveryWorkFile("/fixture/target.json", target, strings.Repeat("a", 64), "fixture admission", scopes)
+	}
+	saved, err := build()
+	if err != nil || len(saved.BearerTokens) != 1 ||
+		saved.Request.Owners[1].PrincipalID != saved.Request.Members[0].PrincipalID {
+		t.Fatal("the saved request split one SSO identity or issued it a bearer credential", err)
+	}
+	original := scopes.Members[0]
+	for _, invalidOrg := range []string{"org_b", "org_unselected"} {
+		scopes.Members[0].OrganizationID = invalidOrg
+		if _, err := build(); !errors.Is(err, storage.ErrRecoveryWorkAdmission) {
+			t.Fatal("ineligible member scope accepted", invalidOrg)
+		}
+	}
+	scopes.Members = []recoveryWorkScope{original, original}
+	if _, err := build(); !errors.Is(err, storage.ErrRecoveryWorkAdmission) {
+		t.Fatal("duplicate member scope accepted")
+	}
+}
+
 func recoveryHostCommand(t *testing.T, ctx context.Context, args ...string) ([]byte, error) {
 	t.Helper()
 	cmd := independentCLICommand(t, ctx, "invalid-implicit-database-must-not-be-used", append([]string{"recovery"}, args...)...)

@@ -83,6 +83,10 @@ func sourceRecordConsistent(r SourceStopRecord, databaseRunning bool) bool {
 			if c.Image != b.RuntimeImage {
 				return false
 			}
+		case "model", "model-fetch":
+			if !strings.HasPrefix(c.Image, "sha256:") || !fullID.MatchString(strings.TrimPrefix(c.Image, "sha256:")) {
+				return false
+			}
 		default:
 			return false
 		}

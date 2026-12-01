@@ -1,7 +1,8 @@
 # Linux server preview
 
-For a fresh installation with a local model and a ready team scenario, see the
-[Compose team pilot](COMPOSE-PILOT.md). For HTTPS and corporate OIDC, use the
+For a fresh test installation with a local model, separate team logins and a published
+starter agent, use the [one-command team pilot](COMPOSE-PILOT.md).
+For a Linux deployment with HTTPS and corporate OIDC, use the separate
 [organization Compose profile](ORGANIZATION-COMPOSE.md).
 
 This source-build preview runs RunVerge's API, Workspace and worker on a Linux
@@ -304,3 +305,8 @@ customer.
 
 The [local provider control API](PROVIDER-API.md) exposes these operations over
 a private Unix socket and keeps a durable history for a panel integration.
+
+The provider registry now applies shared [installation and initial budget
+limits](PROVIDER-API.md#limit-new-installations) to both the CLI and control API.
+Inspect capacity before admitting additional customers. A suspended or
+partially created installation retains its allocation until confirmed deletion.

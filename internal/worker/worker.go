@@ -3,7 +3,9 @@ package worker
 
 import (
 	"agentplatform.local/platform/internal/configurationruntime"
+	"agentplatform.local/platform/internal/documentkey"
 	"agentplatform.local/platform/internal/domain"
+	"agentplatform.local/platform/internal/modelgateway"
 	"agentplatform.local/platform/internal/modelruntime"
 	"agentplatform.local/platform/internal/storage"
 	"agentplatform.local/platform/internal/toolruntime"
@@ -11,6 +13,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -268,7 +271,17 @@ func (w *Worker) executeTool(ctx context.Context, l *domain.ToolLease, c domain.
 		_ = w.Store.PauseToolExecution(ctx, l, "tool_profile_unavailable")
 		return
 	}
-	credential, err := w.ResolveToolCredential(c.CredentialEnvironment)
+	var credential string
+	var err error
+	if strings.HasPrefix(c.CredentialEnvironment, documentkey.Prefix) {
+		if l.Execution.OrganizationID != c.Tool.OrganizationID || l.Execution.ToolID != c.Tool.ID || l.Execution.ToolVersion != c.Tool.Version || l.Execution.ToolProfileDigest != domain.ToolConnectionDigest(c) {
+			_ = w.Store.PauseToolExecution(ctx, l, "tool_profile_unavailable")
+			return
+		}
+		credential, err = documentkey.Read(documentkey.Directory, c)
+	} else {
+		credential, err = w.ResolveToolCredential(c.CredentialEnvironment)
+	}
 	if err != nil {
 		_ = w.Store.PauseToolExecution(ctx, l, "tool_credentials_unavailable")
 		return
@@ -318,6 +331,10 @@ func (w *Worker) executeTool(ctx context.Context, l *domain.ToolLease, c domain.
 
 func (w *Worker) executeModel(ctx context.Context, l *domain.Lease, connection domain.ModelConnection) {
 	if err := w.Store.CheckRecoveryOutboundProfiles(ctx, storage.RecoveryOutboundProfile{OrganizationID: connection.OrganizationID, Kind: "model", ID: connection.ID, Version: connection.Version}); err != nil {
+		_ = w.Store.PauseModelAfterRuntimeError(ctx, l, "model_profile_unavailable")
+		return
+	}
+	if !modelgateway.ModelCredentialAllowed(connection) {
 		_ = w.Store.PauseModelAfterRuntimeError(ctx, l, "model_profile_unavailable")
 		return
 	}

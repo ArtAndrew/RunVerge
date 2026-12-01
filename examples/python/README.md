@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 # Python API example
 
+[0.14.0-dev.beta1-organization.15](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15). Use the API revision shipped with the organization preview when running this client.
+
 `fixture_task.py` creates a draft, publishes the inspected version, submits a
 task, reads stored events, and prints its text artifacts. It explicitly uses
 `fixture:echo`, a development fixture. A passing run does not demonstrate real

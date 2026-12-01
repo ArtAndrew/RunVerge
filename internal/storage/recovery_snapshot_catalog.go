@@ -2,6 +2,7 @@
 package storage
 
 import (
+	"agentplatform.local/platform/internal/documentkey"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,7 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func recoverySnapshotInspect(ctx context.Context, tx pgx.Tx, schema string, heldBackup *recoveryHeldBackup) (recoverySnapshotHeader, string, error) {
+func recoverySnapshotInspect(ctx context.Context, tx pgx.Tx, schema string, heldBackup *recoveryHeldBackup, drainedSource bool) (recoverySnapshotHeader, string, error) {
 	var h recoverySnapshotHeader
 	// Cooperates with the existing migration runner. ACCESS SHARE below keeps
 	// every validated relation stable for COPY. No source DDL is executed.
@@ -44,9 +45,6 @@ func recoverySnapshotInspect(ctx context.Context, tx pgx.Tx, schema string, held
 	h.Inventory = inventory
 	raw, _ := json.Marshal(inventory)
 	h.InventorySHA256 = Hash(raw)
-	if h.InventorySHA256 != recoverySnapshotInventorySHA256 {
-		return h, "", ErrRecoverySnapshotSchema
-	}
 	rows, err := tx.Query(ctx, "SELECT name,sha256 FROM "+pgx.Identifier{schema, "schema_migrations"}.Sanitize()+" ORDER BY name LIMIT 1025")
 	if err != nil {
 		return h, "", recoverySnapshotError(ctx, ErrRecoverySnapshotSchema)
@@ -65,8 +63,31 @@ func recoverySnapshotInspect(ctx context.Context, tx pgx.Tx, schema string, held
 	}
 	err = rows.Err()
 	rows.Close()
-	if err != nil || !reflect.DeepEqual(h.Migrations, EmbeddedSchemaIdentity()) {
+	if err != nil {
 		return h, "", recoverySnapshotError(ctx, ErrRecoverySnapshotSchema)
+	}
+	current := EmbeddedSchemaIdentity()
+	schemaSHA, inventorySHA, catalogSHA := recoverySchemaSHA256(), recoverySnapshotInventorySHA256, recoverySemanticCatalogSHA256
+	switch {
+	case reflect.DeepEqual(h.Migrations, current):
+	case drainedSource && len(current) >= 34 && reflect.DeepEqual(h.Migrations, current[:34]):
+		schemaSHA, inventorySHA, catalogSHA = recoverySQL034Schema, recoverySQL033Inventory, recoverySQL034Catalog
+	case drainedSource && len(current) >= 33 && reflect.DeepEqual(h.Migrations, current[:33]):
+		schemaSHA, inventorySHA, catalogSHA = recoverySQL033Schema, recoverySQL033Inventory, recoverySQL033Catalog
+	case drainedSource && len(current) >= 32 && reflect.DeepEqual(h.Migrations, current[:32]):
+		schemaSHA, inventorySHA, catalogSHA = recoverySQL032Schema, recoverySQL031Inventory, recoverySQL032Catalog
+	case drainedSource && len(current) >= 31 && reflect.DeepEqual(h.Migrations, current[:31]):
+		schemaSHA, inventorySHA, catalogSHA = recoverySQL031Schema, recoverySQL031Inventory, recoverySQL031Catalog
+	default:
+		return h, "", recoverySnapshotError(ctx, ErrRecoverySnapshotSchema)
+	}
+	if h.InventorySHA256 != inventorySHA {
+		return h, "", ErrRecoverySnapshotSchema
+	}
+	if drainedSource {
+		if _, err = validateRecoverySemanticCatalogDigest(ctx, tx, schema, schemaSHA, inventorySHA, catalogSHA); err != nil {
+			return h, "", err
+		}
 	}
 	var count int
 	var source, state string
@@ -90,7 +111,7 @@ func recoverySnapshotInspect(ctx context.Context, tx pgx.Tx, schema string, held
 		return h, "", recoverySnapshotError(ctx, ErrRecoverySnapshotSource)
 	}
 	h.Kind, h.Format, h.APIVersion = "header", RecoverySnapshotFormat, domain.ContractVersion
-	h.Metadata = RecoverySnapshotMetadata{SourceID: source, BackupID: domain.NewID("bak"), CutUTC: cut.UTC().Format(time.RFC3339Nano), SchemaSHA256: recoverySchemaSHA256()}
+	h.Metadata = RecoverySnapshotMetadata{SourceID: source, BackupID: domain.NewID("bak"), CutUTC: cut.UTC().Format(time.RFC3339Nano), SchemaSHA256: schemaSHA}
 	return h, schema, nil
 }
 
@@ -372,7 +393,8 @@ func recoverySnapshotValidateState(s recoverySnapshotState, inventory RecoverySn
 	}
 	previous := ""
 	for _, ref := range s.KeyReferences {
-		if (ref.Kind != "model" && ref.Kind != "tool" && ref.Kind != "purpose" && ref.Kind != "webhook") || !validText(ref.OrganizationID, 128) || !validText(ref.ID, 128) || ref.Version < 1 || !recoverySnapshotCredentialRef.MatchString(ref.Environment) {
+		validRef := recoverySnapshotCredentialRef.MatchString(ref.Environment) || (ref.Kind == "tool" && documentkey.ValidReference(ref.Environment))
+		if (ref.Kind != "model" && ref.Kind != "tool" && ref.Kind != "purpose" && ref.Kind != "webhook") || !validText(ref.OrganizationID, 128) || !validText(ref.ID, 128) || ref.Version < 1 || !validRef {
 			return ErrRecoverySnapshotInvalid
 		}
 		key := fmt.Sprintf("%s\x00%s\x00%s\x00%020d", ref.Kind, ref.OrganizationID, ref.ID, ref.Version)

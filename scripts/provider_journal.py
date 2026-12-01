@@ -21,6 +21,13 @@ def canonical(value):
     return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
 
 
+def unique_fields(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError('Duplicate JSON field')
+    return result
+
+
 class Journal:
     def __init__(self, path):
         self.path = path
@@ -66,6 +73,123 @@ class Journal:
                 BEGIN SELECT RAISE(ABORT, 'provider history is append-only'); END;
                 CREATE TRIGGER IF NOT EXISTS history_no_delete BEFORE DELETE ON operation_history
                 BEGIN SELECT RAISE(ABORT, 'provider history is append-only'); END;
+                CREATE TABLE IF NOT EXISTS capacity_limits (
+                    revision INTEGER PRIMARY KEY,
+                    actor TEXT NOT NULL,
+                    operation_id TEXT NOT NULL,
+                    request TEXT NOT NULL,
+                    at TEXT NOT NULL,
+                    UNIQUE(actor, operation_id)
+                );
+                CREATE TRIGGER IF NOT EXISTS capacity_no_update BEFORE UPDATE ON capacity_limits
+                BEGIN SELECT RAISE(ABORT, 'capacity history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS capacity_no_delete BEFORE DELETE ON capacity_limits
+                BEGIN SELECT RAISE(ABORT, 'capacity history is append-only'); END;
+                CREATE TABLE IF NOT EXISTS usage_samples (
+                    tenant TEXT NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    sample_id TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    organization_id TEXT NOT NULL,
+                    generation INTEGER NOT NULL,
+                    lifecycle_state TEXT NOT NULL CHECK(lifecycle_state IN ('active','suspended')),
+                    at TEXT NOT NULL,
+                    binding TEXT,
+                    observation TEXT NOT NULL,
+                    PRIMARY KEY(tenant, sequence),
+                    UNIQUE(tenant, sample_id)
+                );
+                CREATE TRIGGER IF NOT EXISTS usage_samples_no_update BEFORE UPDATE ON usage_samples
+                BEGIN SELECT RAISE(ABORT, 'usage history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS usage_samples_no_delete BEFORE DELETE ON usage_samples
+                BEGIN SELECT RAISE(ABORT, 'usage history is append-only'); END;
+                CREATE INDEX IF NOT EXISTS usage_schedule_latest
+                    ON usage_samples(tenant, sequence) WHERE actor='system';
+                CREATE TABLE IF NOT EXISTS provider_tariffs (
+                    version INTEGER PRIMARY KEY,
+                    actor TEXT NOT NULL,
+                    operation_id TEXT NOT NULL,
+                    expected_version INTEGER NOT NULL,
+                    cpu_microusd_per_hour TEXT NOT NULL,
+                    currency TEXT NOT NULL CHECK(currency='USD'),
+                    unit TEXT NOT NULL CHECK(unit='cpu_hour'),
+                    rounding TEXT NOT NULL CHECK(rounding='half_up_total_microusd_v1'),
+                    at TEXT NOT NULL,
+                    UNIQUE(actor, operation_id)
+                );
+                CREATE TRIGGER IF NOT EXISTS provider_tariffs_no_update BEFORE UPDATE ON provider_tariffs
+                BEGIN SELECT RAISE(ABORT, 'tariff history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_tariffs_no_delete BEFORE DELETE ON provider_tariffs
+                BEGIN SELECT RAISE(ABORT, 'tariff history is append-only'); END;
+                CREATE TABLE IF NOT EXISTS provider_usage_tariffs (
+                    tenant TEXT NOT NULL,
+                    sample_sequence INTEGER NOT NULL,
+                    tariff_version INTEGER NOT NULL REFERENCES provider_tariffs(version),
+                    PRIMARY KEY(tenant, sample_sequence),
+                    FOREIGN KEY(tenant, sample_sequence) REFERENCES usage_samples(tenant, sequence)
+                );
+                CREATE TRIGGER IF NOT EXISTS provider_usage_tariffs_no_update BEFORE UPDATE ON provider_usage_tariffs
+                BEGIN SELECT RAISE(ABORT, 'sample tariff bindings are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_usage_tariffs_no_delete BEFORE DELETE ON provider_usage_tariffs
+                BEGIN SELECT RAISE(ABORT, 'sample tariff bindings are immutable'); END;
+                CREATE TABLE IF NOT EXISTS provider_billing_entries (
+                    tenant TEXT NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    entry_id TEXT NOT NULL UNIQUE,
+                    organization_id TEXT NOT NULL,
+                    kind TEXT NOT NULL CHECK(kind IN ('usage','adjustment')),
+                    sample_sequence INTEGER,
+                    charge_sequence INTEGER,
+                    tariff_version INTEGER NOT NULL REFERENCES provider_tariffs(version),
+                    actor TEXT NOT NULL,
+                    at TEXT NOT NULL,
+                    amount_numerator TEXT NOT NULL,
+                    balance_numerator TEXT NOT NULL,
+                    details TEXT NOT NULL,
+                    PRIMARY KEY(tenant, sequence),
+                    UNIQUE(tenant, sample_sequence),
+                    FOREIGN KEY(tenant, sample_sequence) REFERENCES usage_samples(tenant, sequence),
+                    FOREIGN KEY(tenant, charge_sequence) REFERENCES provider_billing_entries(tenant, sequence),
+                    CHECK((kind='usage' AND sample_sequence IS NOT NULL AND charge_sequence IS NULL)
+                       OR (kind='adjustment' AND sample_sequence IS NULL AND charge_sequence IS NOT NULL))
+                );
+                CREATE INDEX IF NOT EXISTS provider_billing_charge_adjustments
+                    ON provider_billing_entries(tenant, charge_sequence, sequence);
+                CREATE TRIGGER IF NOT EXISTS provider_billing_entries_no_update BEFORE UPDATE ON provider_billing_entries
+                BEGIN SELECT RAISE(ABORT, 'billing history is append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_billing_entries_no_delete BEFORE DELETE ON provider_billing_entries
+                BEGIN SELECT RAISE(ABORT, 'billing history is append-only'); END;
+                CREATE TABLE IF NOT EXISTS provider_billing_requests (
+                    tenant TEXT NOT NULL,
+                    operation_id TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    request TEXT NOT NULL,
+                    entry_sequence INTEGER NOT NULL,
+                    PRIMARY KEY(tenant, operation_id),
+                    FOREIGN KEY(tenant, entry_sequence) REFERENCES provider_billing_entries(tenant, sequence)
+                );
+                CREATE TRIGGER IF NOT EXISTS provider_billing_requests_no_update BEFORE UPDATE ON provider_billing_requests
+                BEGIN SELECT RAISE(ABORT, 'billing requests are immutable'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_billing_requests_no_delete BEFORE DELETE ON provider_billing_requests
+                BEGIN SELECT RAISE(ABORT, 'billing requests are immutable'); END;
+                CREATE TABLE IF NOT EXISTS provider_reconciliations (
+                    tenant TEXT NOT NULL,
+                    sequence INTEGER NOT NULL,
+                    organization_id TEXT NOT NULL,
+                    cutoff_sequence INTEGER NOT NULL,
+                    issuer TEXT NOT NULL,
+                    statement_id TEXT NOT NULL,
+                    receipt TEXT NOT NULL,
+                    PRIMARY KEY(tenant, sequence),
+                    UNIQUE(tenant, organization_id, issuer, statement_id),
+                    FOREIGN KEY(tenant, cutoff_sequence) REFERENCES provider_billing_entries(tenant, sequence)
+                );
+                CREATE INDEX IF NOT EXISTS provider_reconciliations_by_organization
+                    ON provider_reconciliations(tenant, organization_id, sequence);
+                CREATE TRIGGER IF NOT EXISTS provider_reconciliations_no_update BEFORE UPDATE ON provider_reconciliations
+                BEGIN SELECT RAISE(ABORT, 'statement comparisons are append-only'); END;
+                CREATE TRIGGER IF NOT EXISTS provider_reconciliations_no_delete BEFORE DELETE ON provider_reconciliations
+                BEGIN SELECT RAISE(ABORT, 'statement comparisons are append-only'); END;
             ''')
 
     @contextmanager
@@ -116,6 +240,79 @@ class Journal:
         with self.connection(write=True) as db:
             for row in db.execute("SELECT * FROM operations WHERE state='running'").fetchall():
                 self.transition(db, row, 'needs_review', 'system', 'process_interrupted')
+
+    @staticmethod
+    def capacity_view(row):
+        if row is None:
+            return {'revision': 0, 'max_installations': 16,
+                    'max_initial_budget_microusd': '1600000000', 'actor': 'system', 'at': None}
+        request = json.loads(row['request'])
+        return {'revision': row['revision'], 'max_installations': request['max_installations'],
+                'max_initial_budget_microusd': request['max_initial_budget_microusd'],
+                'actor': row['actor'], 'at': row['at']}
+
+    def capacity(self):
+        with self.connection() as db:
+            return self.capacity_view(db.execute('SELECT * FROM capacity_limits ORDER BY revision DESC LIMIT 1').fetchone())
+
+    def set_capacity(self, actor, operation_id, request):
+        serialized = canonical(request)
+        with self.connection(write=True) as db:
+            row = db.execute('SELECT * FROM capacity_limits WHERE actor=? AND operation_id=?',
+                             (actor, operation_id)).fetchone()
+            if row is not None:
+                if row['request'] != serialized:
+                    raise Conflict('idempotency_conflict')
+                return self.capacity_view(row)
+            current = db.execute('SELECT * FROM capacity_limits ORDER BY revision DESC LIMIT 1').fetchone()
+            revision = self.capacity_view(current)['revision']
+            if request['expected_revision'] != revision:
+                raise Conflict('capacity_revision_changed')
+            db.execute('INSERT INTO capacity_limits(revision,actor,operation_id,request,at) VALUES(?,?,?,?,?)',
+                       (revision + 1, actor, operation_id, serialized, timestamp()))
+            return self.capacity_view(db.execute('SELECT * FROM capacity_limits WHERE revision=?', (revision + 1,)).fetchone())
+
+    @staticmethod
+    def usage_view(row):
+        result = {key: row[key] for key in (
+            'tenant', 'sample_id', 'actor', 'organization_id', 'generation', 'lifecycle_state', 'at')}
+        return dict(result, sequence=str(row['sequence']), observation=json.loads(row['observation']))
+
+    def usage_sample(self, tenant, sample_id):
+        with self.connection() as db:
+            return db.execute('SELECT * FROM usage_samples WHERE tenant=? AND sample_id=?',
+                              (tenant, sample_id)).fetchone()
+
+    def latest_usage(self, tenant):
+        with self.connection() as db:
+            return db.execute('SELECT * FROM usage_samples WHERE tenant=? ORDER BY sequence DESC LIMIT 1',
+                              (tenant,)).fetchone()
+
+    def latest_scheduled_usage(self, tenant):
+        with self.connection() as db:
+            return db.execute("""SELECT * FROM usage_samples WHERE tenant=? AND actor='system'
+                ORDER BY sequence DESC LIMIT 1""", (tenant,)).fetchone()
+
+    def record_usage(self, record):
+        with self.connection(write=True) as db:
+            db.execute('''INSERT INTO usage_samples
+                (tenant,sequence,sample_id,actor,organization_id,generation,lifecycle_state,at,binding,observation)
+                VALUES(:tenant,(SELECT COALESCE(MAX(sequence),0)+1 FROM usage_samples WHERE tenant=:tenant),
+                       :sample_id,:actor,:organization_id,:generation,:lifecycle_state,:at,:binding,:observation)''',
+                       dict(record, observation=canonical(record['observation'])))
+            row = db.execute('SELECT * FROM usage_samples WHERE tenant=? AND sample_id=?',
+                             (record['tenant'], record['sample_id'])).fetchone()
+            db.execute('''INSERT INTO provider_usage_tariffs(tenant,sample_sequence,tariff_version)
+                SELECT ?,?,version FROM provider_tariffs ORDER BY version DESC LIMIT 1''',
+                       (row['tenant'], row['sequence']))
+            return self.usage_view(row)
+
+    def list_usage(self, tenant, before, limit=50):
+        with self.connection() as db:
+            rows = db.execute('''SELECT * FROM usage_samples WHERE tenant=? AND sequence<?
+                ORDER BY sequence DESC LIMIT ?''', (tenant, before, limit + 1)).fetchall()
+            return {'samples': [self.usage_view(row) for row in rows[:limit]],
+                    'next_before': str(rows[limit - 1]['sequence']) if len(rows) > limit else None}
 
     def submit(self, tenant, operation_id, actor, grant, backend, request):
         serialized = canonical(request)

@@ -1,6 +1,6 @@
 # Contributor instructions
 
-RunVerge alpha.6 provides a local owner/member test-data walkthrough and a macOS arm64 package. Read README.md and docs/SUPPORT.md before expanding scope. A separate Linux amd64/arm64 source-build preview is documented in docs/LINUX-SERVER.md; it requires an explicit container listener and test data. Full restore and enterprise/provider features are deferred; do not describe unfinished components as supported features.
+For the current organization preview, read README.md and docs/SUPPORT.md. Installation instructions live in docs/ORGANIZATION-BUNDLE.md.
 
 - Preserve existing access checks, tenant boundaries, budget reservations, uncertain outcomes, explicit consent for a new attempt and immutable result history.
 - Never replay an uncertain external effect automatically. Model output, business outcome and financial evidence are separate facts.

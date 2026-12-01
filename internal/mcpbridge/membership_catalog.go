@@ -15,8 +15,12 @@ type membershipAuditArgs struct {
 	Limit       int    `json:"limit,omitempty"`
 }
 type createMemberArgs struct {
-	IdempotencyKey string                          `json:"idempotency_key"`
-	Input          domain.CreateOrganizationMember `json:"input"`
+	IdempotencyKey string `json:"idempotency_key"`
+	Input          struct {
+		DisplayName string `json:"display_name"`
+		Role        string `json:"role"`
+		Reason      string `json:"reason"`
+	} `json:"input"`
 }
 type updateMemberArgs struct {
 	PrincipalID    string                          `json:"principal_id"`

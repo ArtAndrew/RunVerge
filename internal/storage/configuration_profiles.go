@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"agentplatform.local/platform/internal/domain"
+	"agentplatform.local/platform/internal/modelgateway"
 	"agentplatform.local/platform/internal/modelruntime"
 	"github.com/jackc/pgx/v5"
 )
@@ -116,6 +117,9 @@ func (s *Store) InstallCredentialPurposeProfile(ctx context.Context, in domain.C
 	c, err := normalizeCredentialPurpose(in)
 	if err != nil {
 		return empty, err
+	}
+	if c.CredentialEnvironment == modelgateway.OpenRouterCredential && c.EndpointDigest != Hash([]byte(modelgateway.OpenRouterEndpoint)) {
+		return empty, configurationProfileInvalid()
 	}
 	raw, err := json.Marshal(c)
 	if err != nil {
@@ -227,7 +231,7 @@ func normalizeConfigurationDestination(c domain.ConfigurationDestinationProfile)
 		}
 		endpoint = model.Endpoint
 	case "mcp":
-		if c.Model != nil || c.MCP == nil || d.Model != "" || !d.DiscoveryUnmeteredApproved || d.MaxVerifyChargeMicroUSD != 0 || validateMCPConnectionProfile(*c.MCP) != nil {
+		if c.PreservePendingModelTasks || c.Model != nil || c.MCP == nil || d.Model != "" || !d.DiscoveryUnmeteredApproved || d.MaxVerifyChargeMicroUSD != 0 || validateMCPConnectionProfile(*c.MCP) != nil {
 			return c, "", configurationProfileInvalid()
 		}
 		mcp := *c.MCP

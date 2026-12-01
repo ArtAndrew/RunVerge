@@ -10,8 +10,8 @@ import (
 )
 
 func TestRecoveryLineageVersionedLayouts(t *testing.T) {
-	if EmbeddedSchemaSHA256() != recoverySQL031Schema {
-		t.Fatal("embedded SQL031 identity differs from reviewed reference")
+	if EmbeddedSchemaSHA256() != recoverySQL035Schema {
+		t.Fatal("embedded SQL035 identity differs from reviewed reference")
 	}
 
 	read := func(path string) RecoverySnapshotInventory {
@@ -91,6 +91,7 @@ func TestRecoveryLineageReceiptGenerationBoundary(t *testing.T) {
 		{recoverySQL029Schema, recoverySQL028Inventory, 29},
 		{recoverySQL030Schema, recoverySQL030Inventory, 30},
 		{recoverySQL031Schema, recoverySQL031Inventory, 31},
+		{recoverySQL032Schema, recoverySQL031Inventory, 32},
 	} {
 		source, err := recoverySourceInventoryProfile(inventory, sourceProfile.inventory, recoverySQL031Inventory)
 		if err != nil {
@@ -108,12 +109,12 @@ func TestRecoveryLineageReceiptGenerationBoundary(t *testing.T) {
 		for _, target := range []struct {
 			catalog string
 			version int
-		}{{recoverySQL026Catalog, 26}, {recoverySQL027Catalog, 27}, {recoverySQL028Catalog, 28}, {recoverySQL029Catalog, 29}, {recoverySQL030Catalog, 30}, {recoverySQL031Catalog, 31}} {
+		}{{recoverySQL026Catalog, 26}, {recoverySQL027Catalog, 27}, {recoverySQL028Catalog, 28}, {recoverySQL029Catalog, 29}, {recoverySQL030Catalog, 30}, {recoverySQL031Catalog, 31}, {recoverySQL032Catalog, 32}} {
 			receipt.CatalogSHA256 = target.catalog
 			for _, generation := range []struct {
 				name    string
 				version int
-			}{{"sql026-current-generation-v1", 26}, {"sql027-current-generation-v1", 27}, {"sql028-current-generation-v1", 28}, {"sql029-current-generation-v1", 29}, {"sql030-current-generation-v1", 30}, {"sql031-current-generation-v1", 31}, {recoveryLineageAdmittedProfile, 31}, {"unknown", 0}} {
+			}{{"sql026-current-generation-v1", 26}, {"sql027-current-generation-v1", 27}, {"sql028-current-generation-v1", 28}, {"sql029-current-generation-v1", 29}, {"sql030-current-generation-v1", 30}, {"sql031-current-generation-v1", 31}, {recoveryLineageSQL031AdmittedProfile, 31}, {"sql032-current-generation-v1", 32}, {recoveryLineageSQL032AdmittedProfile, 32}, {"unknown", 0}} {
 				accepted := validateRecoveryLineageReceiptLayout(receipt, inventory, generation.name, DefaultRecoverySnapshotLimits()) == nil
 				want := target.version >= sourceProfile.version && target.version <= generation.version
 				if accepted != want {

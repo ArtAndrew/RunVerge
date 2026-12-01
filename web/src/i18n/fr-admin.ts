@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: Elastic-2.0
 // UI copy only. User/model text and API payloads remain unchanged.
 export const frAdmin: Record<string, string> = {
+  "Укажите имя, роль и способ входа нового участника.": "Indiquez le nom, le rôle et le mode de connexion du nouveau membre.",
+  "Способ входа": "Mode de connexion",
+  "Корпоративная учётная запись": "Compte professionnel",
+  "Настроить вход позже": "Configurer la connexion plus tard",
+  "Идентификатор корпоративной учётной записи": "Identifiant du compte professionnel",
+  "Возьмите постоянный идентификатор пользователя у администратора входа. В стандартной настройке Keycloak это ID в карточке пользователя.": "Demandez à votre administrateur des identités l’identifiant permanent de la personne. Dans la configuration standard de Keycloak, il s’agit de l’ID affiché dans sa fiche utilisateur.",
+  "Проверьте идентификатор корпоративной учётной записи.": "Vérifiez l’identifiant du compte professionnel.",
+  "Настройки корпоративного входа изменились. Откройте форму заново.": "Les paramètres de connexion professionnelle ont changé. Rouvrez le formulaire.",
+  "Участник «{p0}» добавлен. Теперь он может войти через корпоративную учётную запись.": "{p0} a été ajouté à l’organisation et peut maintenant se connecter avec son compte professionnel.",
   "Участник добавлен": "Membre ajouté",
   "Доступ изменён": "Accès modifié",
   "Прежние входы отозваны": "Connexions antérieures révoquées",

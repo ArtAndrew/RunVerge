@@ -196,6 +196,7 @@ type TeamDefinition struct {
 	MaxParallel int          `json:"max_parallel,omitempty"`
 }
 type AgentDefinition struct {
+	OutputFormat   string          `json:"output_format,omitempty"`
 	Name           string          `json:"name"`
 	Instructions   string          `json:"instructions"`
 	Model          string          `json:"model"`

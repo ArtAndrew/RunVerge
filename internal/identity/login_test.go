@@ -68,6 +68,35 @@ func TestBrowserLoginTLSFlowRotationLogout(t *testing.T) {
 	}
 }
 
+func TestBrowserLoginAcceptsOpaqueProviderSessionState(t *testing.T) {
+	e := newLoginEnvironment(t, nil)
+	browser := e.browser(t)
+	callback, _ := e.prepare(t, browser)
+	u, err := url.Parse(callback)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	q.Add("session_state", "provider-session.opaque")
+	q.Add("session_state", "another-value")
+	u.RawQuery = q.Encode()
+	response := e.finish(t, browser, u.String())
+	expectLoginStatus(t, response, 400)
+	loginBody(t, response)
+	if e.issuer.tokenCalls.Load() != 0 {
+		t.Fatal("ambiguous provider state reached the token endpoint")
+	}
+
+	q.Set("session_state", "provider-session.opaque")
+	u.RawQuery = q.Encode()
+	response = e.finish(t, browser, u.String())
+	expectLoginStatus(t, response, 303)
+	loginBody(t, response)
+	if e.issuer.tokenCalls.Load() != 1 || e.session(t, browser).PrincipalID != "principal-fixture" {
+		t.Fatal("provider session state prevented the valid login")
+	}
+}
+
 func TestBrowserLoginStateCodeReplayAndConcurrentCallback(t *testing.T) {
 	e := newLoginEnvironment(t, nil)
 	browser := e.browser(t)

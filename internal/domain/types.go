@@ -10,10 +10,12 @@ import (
 
 const ContractVersion = "0.14.0"
 const FixtureModel = "fixture:echo"
+const SupplierComparisonV1 = "supplier_comparison_v1"
 const TeamModel = "team:coordinator"
 const FixtureCost int64 = 1000
 
 type Agent struct {
+	OutputFormat   string                `json:"output_format,omitempty"`
 	ID             string                `json:"id"`
 	OrganizationID string                `json:"organization_id"`
 	Name           string                `json:"name"`
@@ -28,6 +30,7 @@ type Agent struct {
 	ModelTools     []ModelToolDefinition `json:"model_tools,omitempty"`
 }
 type CreateAgent struct {
+	OutputFormat   string          `json:"output_format,omitempty"`
 	Name           string          `json:"name"`
 	Instructions   string          `json:"instructions"`
 	Model          string          `json:"model,omitempty"`
@@ -38,6 +41,7 @@ type CreateAgent struct {
 type CreateTask struct {
 	Goal                    string `json:"goal"`
 	AgentID                 string `json:"agent_id"`
+	AgentVersion            *int   `json:"agent_version,omitempty"`
 	BudgetMicroUSD          int64  `json:"budget_microusd"`
 	MaxRuns                 *int   `json:"max_runs,omitempty"`
 	ExecutionTimeoutSeconds *int   `json:"execution_timeout_seconds,omitempty"`

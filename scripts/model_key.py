@@ -8,6 +8,18 @@ from pathlib import Path
 import re
 import stat
 import sys
+import warnings
+
+
+def prompt_key():
+    if not sys.stdin.isatty():
+        raise ValueError('Use --key-file or an interactive terminal for hidden input')
+    with warnings.catch_warnings():
+        warnings.simplefilter('error', getpass.GetPassWarning)
+        try:
+            return getpass.getpass('OpenRouter key (hidden): ')
+        except getpass.GetPassWarning:
+            raise ValueError('Cannot hide key entry on this terminal; use --key-file') from None
 
 
 def load_key(path):
@@ -52,7 +64,7 @@ if __name__ == '__main__':
     try:
         if args.key_file is None and not sys.stdin.isatty():
             raise ValueError('Use an interactive terminal for hidden key entry')
-        value = load_key(args.key_file) if args.key_file else getpass.getpass('OpenRouter test key (hidden): ')
+        value = load_key(args.key_file) if args.key_file else prompt_key()
         save_key(args.out, value)
         print('Private worker key file created. No connection or model request was made.')
     except (ValueError, UnicodeError, OSError):

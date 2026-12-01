@@ -1,0 +1,12 @@
+{
+  "name": "Purchasing pilot",
+  "directory": "./runverge-settings",
+  "identity_files": "./runverge-identity",
+  "public_origin": "<HTTPS address employees open>",
+  "issuer": "<exact HTTPS issuer from the identity provider>",
+  "client_id": "runverge-workspace",
+  "owner_subject": "<first administrator's stable OIDC sub>",
+  "bind": "<private IP address on this Linux server>",
+  "budget_microusd": 100000000,
+  "local_model": true
+}

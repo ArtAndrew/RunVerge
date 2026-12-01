@@ -67,6 +67,11 @@ func TestRecoverySnapshotTrustedInventory(t *testing.T) {
 	if len(inventory.Sequences) != 2 {
 		t.Fatal("expected explicit event and credential sequences")
 	}
+	for _, source := range []string{recoverySQL023Inventory, recoverySQL028Inventory, recoverySQL031Inventory} {
+		if _, err := recoverySourceInventory(inventory, source); err != nil {
+			t.Fatal("current session metadata changed a historical archive layout", err)
+		}
+	}
 }
 
 func recoveryAuthorPopulate(t *testing.T, s *Store) (domain.Principal, domain.Agent, string) {

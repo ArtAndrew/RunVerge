@@ -101,7 +101,7 @@ func (c *RecoverySourceCut) prepare(ctx context.Context) error {
 		SELECT pg_catalog.pg_advisory_xact_lock(841932080,pg_catalog.hashtext('public'))`); err != nil {
 		return ErrRecoverySourceCut
 	}
-	h, _, err := recoverySnapshotInspect(ctx, tx, recoverySourceCutSchema, nil)
+	h, _, err := recoverySnapshotInspect(ctx, tx, recoverySourceCutSchema, nil, true)
 	if err != nil || h.Metadata.SourceID != c.intent.SourceInstallation || h.Metadata.SchemaSHA256 != c.snapshot.Metadata.SchemaSHA256 || h.InventorySHA256 != c.snapshot.InventorySHA256 {
 		return ErrRecoverySourceCut
 	}
@@ -133,11 +133,8 @@ func (c *RecoverySourceCut) prepare(ctx context.Context) error {
 }
 
 func (c *RecoverySourceCut) checkCatalog(ctx context.Context) (RecoverySnapshotInventory, error) {
-	h, _, err := recoverySnapshotInspect(ctx, c.tx, recoverySourceCutSchema, nil)
+	h, _, err := recoverySnapshotInspect(ctx, c.tx, recoverySourceCutSchema, nil, true)
 	if err != nil || h.Metadata.SourceID != c.intent.SourceInstallation || h.Metadata.SchemaSHA256 != c.snapshot.Metadata.SchemaSHA256 || h.InventorySHA256 != c.snapshot.InventorySHA256 {
-		return RecoverySnapshotInventory{}, ErrRecoverySourceCut
-	}
-	if _, err = validateRecoverySemanticCatalog(ctx, c.tx, recoverySourceCutSchema); err != nil {
 		return RecoverySnapshotInventory{}, ErrRecoverySourceCut
 	}
 	return h.Inventory, nil

@@ -21,13 +21,16 @@ import (
 	"agentplatform.local/platform/internal/storage"
 )
 
+type recoveryWorkScope struct {
+	OrganizationID string `json:"organization_id"`
+	DisplayName    string `json:"display_name"`
+	OIDCIssuer     string `json:"oidc_issuer,omitempty"`
+	OIDCSubject    string `json:"oidc_subject,omitempty"`
+}
+
 type recoveryWorkScopeFile struct {
-	Owners []struct {
-		OrganizationID string `json:"organization_id"`
-		DisplayName    string `json:"display_name"`
-		OIDCIssuer     string `json:"oidc_issuer,omitempty"`
-		OIDCSubject    string `json:"oidc_subject,omitempty"`
-	} `json:"owners"`
+	Owners  []recoveryWorkScope `json:"owners"`
+	Members []recoveryWorkScope `json:"members,omitempty"`
 }
 
 // Saved before SQL. It is the only output containing passwords or tokens.
@@ -41,8 +44,9 @@ type recoveryWorkFile struct {
 }
 
 func runRecoveryHandoffWorkHost(ctx context.Context, args []string, out io.Writer) error {
-	usage := errors.New("usage: platform recovery handoff-enable --target-config FILE --peer-journal FILE --peer-trust FILE --peer-receipt FILE --scopes-file FILE --operator-reference REF --private-output NEW_FILE --confirm-current-authority; handoff-enable-inspect --private-output FILE")
-	inspect := args[0] == "handoff-enable-inspect"
+	usage := errors.New("usage: platform recovery handoff-enable --target-config FILE --peer-journal FILE --peer-trust FILE --peer-receipt FILE --scopes-file FILE --operator-reference REF --private-output NEW_FILE --confirm-current-authority; handoff-enable-inspect or handoff-runtime-prepare --private-output FILE")
+	prepare := args[0] == "handoff-runtime-prepare"
+	inspect := prepare || args[0] == "handoff-enable-inspect"
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	f.SetOutput(io.Discard)
 	output := f.String("private-output", "", "create-only private credentials file")
@@ -53,9 +57,9 @@ func runRecoveryHandoffWorkHost(ctx context.Context, args []string, out io.Write
 		f.StringVar(&journalPath, "peer-journal", "", "signed independent egress journal")
 		f.StringVar(&trustPath, "peer-trust", "", "pinned observer key")
 		f.StringVar(&receiptPath, "peer-receipt", "", "reviewed target receipt")
-		f.StringVar(&scopesPath, "scopes-file", "", "explicit current owners and organizations")
+		f.StringVar(&scopesPath, "scopes-file", "", "explicitly approved organizations, owners and SSO members")
 		f.StringVar(&reference, "operator-reference", "", "current authority evidence reference")
-		f.BoolVar(&confirm, "confirm-current-authority", false, "confirm independently verified current owners")
+		f.BoolVar(&confirm, "confirm-current-authority", false, "confirm independently verified owners and members")
 	}
 	if f.Parse(args[1:]) != nil || f.NArg() != 0 || !filepath.IsAbs(*output) ||
 		(!inspect && (!confirm || !filepath.IsAbs(targetPath) || journalPath == "" || trustPath == "" || receiptPath == "" || scopesPath == "" || reference == "")) {
@@ -79,7 +83,7 @@ func runRecoveryHandoffWorkHost(ctx context.Context, args []string, out io.Write
 		return storage.ErrRecoveryWorkAdmission
 	}
 	if inspect {
-		return inspectRecoveryWorkHost(ctx, target, saved, pending, out)
+		return inspectRecoveryWorkHost(ctx, target, saved, pending, out, prepare)
 	}
 	if target.DatabaseOID == 0 {
 		return storage.ErrRecoveryWorkAdmission
@@ -164,24 +168,42 @@ func newRecoveryWorkFile(targetPath string, target recoveryHostTarget, reviewSHA
 	request := storage.RecoveryWorkAdmissionRequest{ActivationID: domain.NewID("activate"), TargetReviewSHA256: reviewSHA, OperatorReference: reference, RuntimeVerifier: verifier}
 	tokens := make(map[string]string)
 	oidcPrincipals := make(map[[2]string]string)
+	principalForOIDC := func(issuer, subject string) string {
+		key := [2]string{issuer, subject}
+		id := oidcPrincipals[key]
+		if id == "" {
+			id = domain.NewID("usr")
+			oidcPrincipals[key] = id
+		}
+		return id
+	}
 	for _, scope := range scopes.Owners {
-		owner := storage.RecoveryWorkOwner{OrganizationID: scope.OrganizationID, PrincipalID: domain.NewID("usr"), DisplayName: scope.DisplayName,
+		owner := storage.RecoveryWorkOwner{OrganizationID: scope.OrganizationID, DisplayName: scope.DisplayName,
 			OIDCIssuer: scope.OIDCIssuer, OIDCSubject: scope.OIDCSubject}
 		if owner.OIDCIssuer == "" && owner.OIDCSubject == "" {
+			owner.PrincipalID = domain.NewID("usr")
 			token := domain.NewID("ap") + domain.NewID("key")
 			tokens[owner.OrganizationID] = token
 			owner.TokenSHA256 = storage.Hash([]byte(token))
 		} else {
-			key := [2]string{owner.OIDCIssuer, owner.OIDCSubject}
-			if id := oidcPrincipals[key]; id != "" {
-				owner.PrincipalID = id
-			} else {
-				oidcPrincipals[key] = owner.PrincipalID
-			}
+			owner.PrincipalID = principalForOIDC(owner.OIDCIssuer, owner.OIDCSubject)
 		}
 		request.Owners = append(request.Owners, owner)
 	}
 	sort.Slice(request.Owners, func(i, j int) bool { return request.Owners[i].OrganizationID < request.Owners[j].OrganizationID })
+	for _, scope := range scopes.Members {
+		request.Members = append(request.Members, storage.RecoveryWorkMember{
+			OrganizationID: scope.OrganizationID, PrincipalID: principalForOIDC(scope.OIDCIssuer, scope.OIDCSubject),
+			DisplayName: scope.DisplayName, OIDCIssuer: scope.OIDCIssuer, OIDCSubject: scope.OIDCSubject,
+		})
+	}
+	sort.Slice(request.Members, func(i, j int) bool {
+		a, b := request.Members[i], request.Members[j]
+		if a.OrganizationID != b.OrganizationID {
+			return a.OrganizationID < b.OrganizationID
+		}
+		return a.PrincipalID < b.PrincipalID
+	})
 	if !request.Valid() {
 		return empty, storage.ErrRecoveryWorkAdmission
 	}
@@ -197,7 +219,7 @@ func recoveryWorkRuntimeURL(target recoveryHostTarget, password string) (string,
 	return u.String(), nil
 }
 
-func inspectRecoveryWorkHost(ctx context.Context, target recoveryHostTarget, saved recoveryProvisionFile, pending recoveryWorkFile, out io.Writer) error {
+func inspectRecoveryWorkHost(ctx context.Context, target recoveryHostTarget, saved recoveryProvisionFile, pending recoveryWorkFile, out io.Writer, prepare bool) error {
 	if target.DatabaseOID != pending.DatabaseOID {
 		return storage.ErrRecoveryWorkAdmission
 	}
@@ -231,7 +253,11 @@ func inspectRecoveryWorkHost(ctx context.Context, target recoveryHostTarget, sav
 		return err
 	}
 	defer closeTarget()
-	result, err := s.InspectRecoveryWorkAdmission(ctx, target.spec(), pending.Request)
+	inspect := s.InspectRecoveryWorkAdmission
+	if prepare {
+		inspect = s.PrepareRecoveryWorkRuntime
+	}
+	result, err := inspect(ctx, target.spec(), pending.Request)
 	if err != nil {
 		return err
 	}

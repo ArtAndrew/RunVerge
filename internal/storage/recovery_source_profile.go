@@ -40,9 +40,31 @@ const recoverySQL030Catalog = "e2b2744b168a66e0c77c40e5c1ce766d93de389a84050c276
 const recoverySQL031Schema = "fee903ae4b3bbb6a4fc54e91d84cb77c9d4b9986c1549bb5f4f087a7f10d4a67"
 const recoverySQL031Inventory = "ca3e3e55c238cd24ce7e9b211cd136eb32e9dc6ccd90377cb74beea9b584455f"
 const recoverySQL031Catalog = "54854f41af20e597aed8b14f3c598410ceef286fb7e7c0ee1b97c088bb2e6554"
+const recoverySQL032Schema = "f7fa36b22a9489fa15779bb854d6cc4b78d377d2b6b946b7dbfca6950f2096cf"
+const recoverySQL032Catalog = "23645b0787a1d6b334dd114257536019e81809008aae00938926b12c2b1c70cf"
+const recoverySQL033Schema = "2b43904142c26e0da6cc3266d379971eb4a7c0bac869a6e70f4c945d1aadfbcc"
+const recoverySQL033Inventory = "855e1a8d1694e01e74f6b61b63f17749e6d3b05aff0a19f3b6f72a8755e58d38"
+
+// The organization deployment initializes PostgreSQL with UTF-8 and libc
+// locale C. Collation and character classification are part of the catalogue.
+const recoverySQL033Catalog = "98a45561d84174724b48c5fdbfb0138d8ca04115e0eac3cca74af8f9a7b4f9ca"
+
+// SQL034 adds one index. Its table and sequence layout is identical to SQL033.
+const recoverySQL034Schema = "c869cd706b7ab0b471476384faecbfde2bf865ca1e9d0f7d1eab8cc29c583d8b"
+const recoverySQL034Catalog = "62f13a93cfc4253bd45a903cfd388dc4d0fe4aa3c13de7a70e9bb8c52523d214"
+
+// SQL035 adds the published output format to the agent row.
+const recoverySQL035Schema = "993fd9b3c933b0adf451f052e20ea3a53a14f188f7c053ea22bb6304b0645a11"
+const recoverySQL035Inventory = "af96badbfbd01a59ffdb43014c23825c4e3b9c92f072c783d75ea0bc6731d4fe"
+const recoverySQL035Catalog = "bad6bf9093d9a5f8e5e5f635097f32ed29013fc0afa6c302682a50c2c1e6fa6d"
 
 func SupportedRecoverySourceSchema(digest string) bool {
-	return digest == EmbeddedSchemaSHA256() || digest == recoverySQL023Schema || digest == recoverySQL024Schema || digest == recoverySQL025Schema || digest == recoverySQL026Schema || digest == recoverySQL027Schema || digest == recoverySQL028Schema || digest == recoverySQL029Schema || digest == recoverySQL030Schema
+	switch digest {
+	case EmbeddedSchemaSHA256(), recoverySQL023Schema, recoverySQL024Schema, recoverySQL025Schema, recoverySQL026Schema, recoverySQL027Schema, recoverySQL028Schema, recoverySQL029Schema, recoverySQL030Schema, recoverySQL031Schema, recoverySQL032Schema, recoverySQL033Schema, recoverySQL034Schema:
+		return true
+	default:
+		return false
+	}
 }
 func recoverySourceHeaderProfile(h recoverySnapshotHeader) bool {
 	var migrations []installation.Migration
@@ -51,9 +73,9 @@ func recoverySourceHeaderProfile(h recoverySnapshotHeader) bool {
 	case EmbeddedSchemaSHA256():
 		migrations = EmbeddedSchemaIdentity()
 		inventory = recoverySnapshotInventorySHA256
-	case recoverySQL023Schema, recoverySQL024Schema, recoverySQL025Schema, recoverySQL026Schema, recoverySQL027Schema, recoverySQL028Schema, recoverySQL029Schema, recoverySQL030Schema:
+	case recoverySQL023Schema, recoverySQL024Schema, recoverySQL025Schema, recoverySQL026Schema, recoverySQL027Schema, recoverySQL028Schema, recoverySQL029Schema, recoverySQL030Schema, recoverySQL031Schema, recoverySQL032Schema, recoverySQL033Schema, recoverySQL034Schema:
 		all := EmbeddedSchemaIdentity()
-		if len(all) < 30 {
+		if len(all) < 34 {
 			return false
 		}
 		migrations = all[:23]
@@ -79,6 +101,18 @@ func recoverySourceHeaderProfile(h recoverySnapshotHeader) bool {
 		if h.Metadata.SchemaSHA256 == recoverySQL030Schema {
 			migrations, inventory = all[:30], recoverySQL030Inventory
 		}
+		if h.Metadata.SchemaSHA256 == recoverySQL031Schema {
+			migrations, inventory = all[:31], recoverySQL031Inventory
+		}
+		if h.Metadata.SchemaSHA256 == recoverySQL032Schema {
+			migrations, inventory = all[:32], recoverySQL031Inventory
+		}
+		if h.Metadata.SchemaSHA256 == recoverySQL034Schema {
+			migrations, inventory = all[:34], recoverySQL033Inventory
+		}
+		if h.Metadata.SchemaSHA256 == recoverySQL033Schema {
+			migrations, inventory = all[:33], recoverySQL033Inventory
+		}
 	default:
 		return false
 	}
@@ -96,7 +130,7 @@ func recoverySourceInventory(target RecoverySnapshotInventory, source string) (R
 // Only explicit reviewed target profiles may supply historical SQL layouts.
 // Runtime callers still enter through the compiled-current wrapper above.
 func recoverySourceInventoryProfile(target RecoverySnapshotInventory, source, targetProfile string) (RecoverySnapshotInventory, error) {
-	if targetProfile != recoverySQL026Inventory && targetProfile != recoverySQL027Inventory && targetProfile != recoverySQL028Inventory && targetProfile != recoverySQL030Inventory && targetProfile != recoverySQL031Inventory {
+	if targetProfile != recoverySQL026Inventory && targetProfile != recoverySQL027Inventory && targetProfile != recoverySQL028Inventory && targetProfile != recoverySQL030Inventory && targetProfile != recoverySQL031Inventory && targetProfile != recoverySQL033Inventory && targetProfile != recoverySQL035Inventory {
 		return RecoverySnapshotInventory{}, ErrRecoveryStageSchema
 	}
 	raw, _ := json.Marshal(target)
@@ -105,6 +139,31 @@ func recoverySourceInventoryProfile(target RecoverySnapshotInventory, source, ta
 	}
 	if source == targetProfile {
 		return target, nil
+	}
+	if targetProfile == recoverySQL035Inventory {
+		previous := target
+		previous.Tables = append([]RecoverySnapshotTable(nil), target.Tables...)
+		for i, table := range previous.Tables {
+			if table.Name == "agents" {
+				last := len(table.Columns) - 1
+				if last < 0 || table.Columns[last].Name != "output_format" {
+					return RecoverySnapshotInventory{}, ErrRecoveryStageSchema
+				}
+				previous.Tables[i].Columns = table.Columns[:last:last]
+				break
+			}
+		}
+		return recoverySourceInventoryProfile(previous, source, recoverySQL033Inventory)
+	}
+	if targetProfile == recoverySQL033Inventory {
+		previous := target
+		previous.Tables = nil
+		for _, table := range target.Tables {
+			if table.Name != "oidc_browser_session_bindings" && table.Name != "oidc_session_revocations" {
+				previous.Tables = append(previous.Tables, table)
+			}
+		}
+		return recoverySourceInventoryProfile(previous, source, recoverySQL031Inventory)
 	}
 	if source != recoverySQL023Inventory && source != recoverySQL024Inventory && source != recoverySQL025Inventory && source != recoverySQL026Inventory &&
 		(source != recoverySQL027Inventory || (targetProfile != recoverySQL028Inventory && targetProfile != recoverySQL030Inventory && targetProfile != recoverySQL031Inventory)) &&
@@ -181,7 +240,23 @@ func recoveryImportProfileSupported(r RecoveryImportReceipt) bool {
 	if r.SchemaSHA256 == EmbeddedSchemaSHA256() {
 		return r.InventorySHA256 == recoverySnapshotInventorySHA256 && r.CatalogSHA256 == recoverySemanticCatalogSHA256
 	}
-	compatible030 := r.CatalogSHA256 == recoverySQL030Catalog || r.CatalogSHA256 == recoverySemanticCatalogSHA256
+	compatible034 := r.CatalogSHA256 == recoverySQL034Catalog || r.CatalogSHA256 == recoverySQL035Catalog
+	if r.SchemaSHA256 == recoverySQL034Schema {
+		return r.InventorySHA256 == recoverySQL033Inventory && compatible034
+	}
+	compatible033 := r.CatalogSHA256 == recoverySQL033Catalog || compatible034
+	if r.SchemaSHA256 == recoverySQL033Schema {
+		return r.InventorySHA256 == recoverySQL033Inventory && compatible033
+	}
+	compatible032 := r.CatalogSHA256 == recoverySQL032Catalog || compatible033
+	if r.SchemaSHA256 == recoverySQL032Schema {
+		return r.InventorySHA256 == recoverySQL031Inventory && compatible032
+	}
+	compatible031 := r.CatalogSHA256 == recoverySQL031Catalog || compatible032
+	if r.SchemaSHA256 == recoverySQL031Schema {
+		return r.InventorySHA256 == recoverySQL031Inventory && compatible031
+	}
+	compatible030 := r.CatalogSHA256 == recoverySQL030Catalog || compatible031
 	if r.SchemaSHA256 == recoverySQL030Schema {
 		return r.InventorySHA256 == recoverySQL030Inventory && compatible030
 	}

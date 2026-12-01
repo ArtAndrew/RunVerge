@@ -343,6 +343,12 @@ func (s *Store) CompleteModelCandidate(ctx context.Context, l *domain.Lease, res
 		name, source, waitingReason = "model-tool-proposals.json", "model_tools", "model_tools_pending"
 	}
 	artifact := domain.Artifact{ID: domain.NewID("art"), OrganizationID: l.OrganizationID, TaskID: l.TaskID, Name: name, MediaType: mediaType, Content: content, Version: 1, Provenance: map[string]any{"adapter": "model", "verified": false, "verification": "awaiting_human", "operation_id": l.OperationID, "reservation_id": r.ID, "intent_hash": intent, "content_digest": Hash([]byte(content)), "model": c.Model, "price_version": c.PriceVersion, "provider_request_id": c.ProviderRequestID, "input_tokens": c.InputTokens, "output_tokens": c.OutputTokens, "estimated_microusd": strconv.FormatInt(c.EstimatedMicroUSD, 10), "cost_status": "unknown", "model_accounting_mode": domain.EffectiveModelAccountingMode(policy.AccountingMode), "model_connection_id": t.ModelConnectionID, "model_connection_version": t.ModelConnectionVersion, "proposal_count": len(c.ToolCalls)}}
+	if source == "model" && a.OutputFormat != "" {
+		artifact.Provenance["output_format"] = a.OutputFormat
+	}
+	if source == "model" && c.OutputLimitReached {
+		artifact.Provenance["finish_reason"] = "length"
+	}
 	provenance, _ := json.Marshal(artifact.Provenance)
 	if e = tx.QueryRow(ctx, "INSERT INTO artifacts(organization_id,id,task_id,name,media_type,content,provenance) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING created_at", artifact.OrganizationID, artifact.ID, artifact.TaskID, artifact.Name, artifact.MediaType, artifact.Content, provenance).Scan(&artifact.CreatedAt); e != nil {
 		return empty, e

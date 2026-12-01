@@ -6,6 +6,8 @@ import {dateTime} from './format'
 import {decisionLabels} from './review'
 import {comparisonArtifact, comparisonDecisions} from './comparison'
 import {ErrorNotice, Loading} from './ui'
+import ReviewDocument from './ReviewDocument'
+import ModelOutputWarning from './ModelOutputWarning'
 import CopyText from './CopyText'
 import './ResultComparison.css'
 
@@ -58,7 +60,8 @@ export default function ResultComparison({api, task, candidates, decisions, load
         <h3>{index === 0 ? t('Результат слева') : t('Результат справа')}</h3>
         <p className="muted">{artifacts[index].name} · v{artifacts[index].version} · {dateTime(candidate.created_at)}</p>
         <CopyText text={artifacts[index].content}/>
-        <pre className="prose-output comparison-text">{artifacts[index].content}</pre>
+        <ModelOutputWarning artifact={artifacts[index]}/>
+        <ReviewDocument artifact={artifacts[index]} goal={task.goal} className="prose-output comparison-text"/>
         <details><summary>{t('Версия и контрольная сумма')}</summary><p>{candidate.id}</p><p>{candidate.run_id}</p><code>{candidate.content_digest}</code></details>
         <h4>{t('Замечания и решения к этой версии')}</h4>
         {comparisonDecisions(candidate, decisions).length ? comparisonDecisions(candidate, decisions).map(decision => <div className="comparison-decision" key={decision.id}>

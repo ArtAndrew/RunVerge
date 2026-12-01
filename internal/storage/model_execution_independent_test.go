@@ -180,7 +180,7 @@ func TestIndependentModelCandidateIsDurableUnverifiedAndUnsettled(t *testing.T) 
 	f.balances(t, 150)
 	values := f.artifacts(t, 1)
 	p := values[0].Provenance
-	if values[0].ID != out.ArtifactID || p["verified"] != false || p["verification"] != "awaiting_human" || p["estimated_microusd"] != "14" || p["cost_status"] != "unknown" || p["model_connection_id"] != f.c.ID || p["provider_request_id"] != "independent-provider-request" {
+	if values[0].ID != out.ArtifactID || p["finish_reason"] != nil || p["verified"] != false || p["verification"] != "awaiting_human" || p["estimated_microusd"] != "14" || p["cost_status"] != "unknown" || p["model_connection_id"] != f.c.ID || p["provider_request_id"] != "independent-provider-request" {
 		t.Fatalf("incorrect candidate provenance: %+v", p)
 	}
 	reopened, err := Open(context.Background(), f.dsn)
@@ -195,6 +195,25 @@ func TestIndependentModelCandidateIsDurableUnverifiedAndUnsettled(t *testing.T) 
 	lease, _, err := reopened.ClaimModel(context.Background(), "replacement-worker", 30*time.Second)
 	if err != nil || lease != nil || f.calls.Load() != 1 {
 		t.Fatal("candidate waiting for human acceptance became automatically runnable")
+	}
+}
+
+func TestModelOutputLimitPersistsOnPartialArtifact(t *testing.T) {
+	f := independentModelSetup(t, true, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"length","message":{"content":"Partial draft"}}],"usage":{"prompt_tokens":3,"completion_tokens":2}}`))
+	})
+	out, err := f.runtime(t, f.s).Execute(context.Background(), f.lease)
+	if err != nil || out.Status != modelruntime.CandidateWaitingInput {
+		t.Fatalf("partial draft: status=%s err=%v", out.Status, err)
+	}
+	stored := f.artifacts(t, 1)[0]
+	if stored.ID != out.ArtifactID || stored.Content != "Partial draft" || stored.Provenance["finish_reason"] != "length" {
+		t.Fatal("stored draft lost its content or its output limit marker")
+	}
+	f.balances(t, 150)
+	if f.calls.Load() != 1 {
+		t.Fatal("partial output triggered another request")
 	}
 }
 

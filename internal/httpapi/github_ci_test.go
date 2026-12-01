@@ -189,19 +189,20 @@ func TestGitHubCISignedAdmission(t *testing.T) {
 	evidence.ActionsReadToken = "github_pat_" + strings.Repeat("a", 30)
 	facts := ciTestFacts()
 	var calls atomic.Int64
-	evidenceServer := func(c GitHubCIConfig) *httptest.Server {
+	completeLog := ciTestArchive(t, "starting\nTOKEN=untrusted-value\n##[error] disk is full\n")
+	evidenceServer := func(c GitHubCIConfig, runID int64, archive []byte) *httptest.Server {
 		t.Helper()
 		server := httptest.NewTLSServer((&Server{Store: store, GitHubCI: &c, githubCITransport: ciTestEvidenceTransport(
-			t, c.ActionsReadToken, 101, facts, "https://testlogs.blob.core.windows.net/test?sig=sensitive",
-			ciTestArchive(t, "starting\nTOKEN=untrusted-value\n##[error] disk is full\n"), &calls,
+			t, c.ActionsReadToken, runID, facts, "https://testlogs.blob.core.windows.net/test?sig=sensitive",
+			archive, &calls,
 		)}).Handler())
 		t.Cleanup(server.Close)
 		return server
 	}
 	next := event(101, 1, "failure", now)
-	deliver(evidenceServer(evidence), next, config.WebhookSecret, "evidence-cap", nil, 503)
+	deliver(evidenceServer(evidence, 101, completeLog), next, config.WebhookSecret, "evidence-cap", nil, 503)
 	evidence.MaxPerHour = 3
-	deliver(evidenceServer(evidence), next, config.WebhookSecret, "no-local-profile", nil, 503)
+	deliver(evidenceServer(evidence, 101, completeLog), next, config.WebhookSecret, "no-local-profile", nil, 503)
 	if calls.Load() != 0 {
 		t.Fatal("ineligible events caused outbound log reads")
 	}
@@ -215,15 +216,28 @@ func TestGitHubCISignedAdmission(t *testing.T) {
 			} `json:"messages"`
 		}
 		if r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer ci-model-fixture" ||
-			json.NewDecoder(r.Body).Decode(&in) != nil || len(in.Messages) != 2 || in.Messages[1].Role != "user" ||
-			!strings.Contains(in.Messages[1].Content, "L3 ##[error] disk is full") ||
-			strings.Contains(in.Messages[1].Content, "untrusted-value") {
+			json.NewDecoder(r.Body).Decode(&in) != nil || len(in.Messages) != 2 || in.Messages[1].Role != "user" {
 			t.Error("unexpected input to the pinned local model")
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
+		prompt := in.Messages[1].Content
+		draft := "Disk is full. https://github.com/octo-org/sample/actions/runs/101/attempts/1#L3"
+		if strings.Contains(prompt, "Log evidence: unavailable") {
+			if !strings.Contains(prompt, "No logs were supplied. Leave the cause unresolved.") ||
+				!strings.Contains(prompt, "/runs/102/attempts/1") || strings.Contains(prompt, "do-not-use-partial-log") {
+				t.Error("fallback model received unverified evidence or diagnosis instructions")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			draft = "GitHub reports a failed run. Inspect the failing step to establish the cause."
+		} else if !strings.Contains(prompt, "L3 ##[error] disk is full") || strings.Contains(prompt, "untrusted-value") {
+			t.Error("the evidence-backed model input did not retain the redacted excerpt")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = io.WriteString(w, `{"id":"ci-fixture-response","model":"ci-local-fixture","choices":[{"index":0,"message":{"role":"assistant","content":"Disk is full. https://github.com/octo-org/sample/actions/runs/101/attempts/1#L3"},"finish_reason":"stop"}],"usage":{"prompt_tokens":240,"completion_tokens":24}}`)
+		_, _ = fmt.Fprintf(w, `{"id":"ci-fixture-response","model":"ci-local-fixture","choices":[{"index":0,"message":{"role":"assistant","content":%q},"finish_reason":"stop"}],"usage":{"prompt_tokens":240,"completion_tokens":24}}`, draft)
 	}))
 	defer model.Close()
 	profile, err := store.InstallModelConnection(ctx, domain.ModelConnection{
@@ -250,13 +264,13 @@ func TestGitHubCISignedAdmission(t *testing.T) {
 		t.Fatal(err)
 	}
 	evidence.AgentID, evidence.AgentVersion = localAgent.ID, localAgent.Version
-	deliver(evidenceServer(evidence), body, config.WebhookSecret, "metadata-task-replay", nil, 202)
+	deliver(evidenceServer(evidence, 101, completeLog), body, config.WebhookSecret, "metadata-task-replay", nil, 202)
 	if calls.Load() != 0 {
 		t.Fatal("committed replay fetched or tried to retrofit evidence")
 	}
 	// A different signed run requires a matching response from the API.
 	facts.ID = 101
-	evidenceReceiver := evidenceServer(evidence)
+	evidenceReceiver := evidenceServer(evidence, 101, completeLog)
 	deliver(evidenceReceiver, next, config.WebhookSecret, "exact-evidence", nil, 202)
 	deliver(evidenceReceiver, next, config.WebhookSecret, "exact-evidence-replay", nil, 202)
 	if calls.Load() != 3 {
@@ -267,6 +281,22 @@ func TestGitHubCISignedAdmission(t *testing.T) {
 		!strings.Contains(tasks[0].Goal, "L3 ##[error] disk is full") || strings.Contains(tasks[0].Goal, "untrusted-value") {
 		t.Fatal("exact evidence was not stored in the pinned local-model task")
 	}
+	evidenceTask := tasks[0].ID
+	evidence.MaxPerHour = 4
+	missingLog := ciTestArchive(t, "do-not-use-partial-log\n")
+	missingEvent := event(102, 1, "failure", now)
+	deliver(evidenceServer(evidence, 102, missingLog), missingEvent, config.WebhookSecret, "run-mismatch", nil, 503)
+	facts.ID = 102
+	missingReceiver := evidenceServer(evidence, 102, missingLog)
+	deliver(missingReceiver, missingEvent, config.WebhookSecret, "no-usable-log", nil, 202)
+	deliver(missingReceiver, missingEvent, config.WebhookSecret, "no-usable-log-replay", nil, 202)
+	tasks, _, err = store.ListTasks(ctx, owner, "", 100)
+	if err != nil || len(tasks) != 4 || calls.Load() != 7 ||
+		tasks[0].ModelConnectionID != profile.ID || !strings.HasSuffix(tasks[0].Goal, "\nLog evidence: unavailable") ||
+		strings.Contains(tasks[0].Goal, "do-not-use-partial-log") {
+		t.Fatal("verified metadata fallback did not retain exactly one task without unverified log text")
+	}
+	missingTask := tasks[0].ID
 	workerCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	done := make(chan error, 1)
 	w := &worker.Worker{Store: store, Concurrency: 1, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -288,19 +318,28 @@ func TestGitHubCISignedAdmission(t *testing.T) {
 			t.Error("test worker did not stop")
 		}
 	}()
-	for {
-		task, err = store.GetTask(workerCtx, owner, tasks[0].ID)
-		if err != nil {
-			t.Fatal(err)
+	awaitDraft := func(id string) domain.Task {
+		t.Helper()
+		for {
+			draftTask, err := store.GetTask(workerCtx, owner, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if draftTask.Status == "queued" || draftTask.Status == "running" {
+				time.Sleep(40 * time.Millisecond)
+				continue
+			}
+			if draftTask.Status != "waiting_input" || draftTask.WaitingReason != "model_candidate_pending" ||
+				draftTask.CandidateID == "" || draftTask.AttemptCount != 1 {
+				t.Fatal("CI intake did not yield one draft awaiting a human decision")
+			}
+			return draftTask
 		}
-		if task.Status != "queued" && task.Status != "running" {
-			break
-		}
-		time.Sleep(40 * time.Millisecond)
 	}
-	if task.Status != "waiting_input" || task.WaitingReason != "model_candidate_pending" ||
-		task.CandidateID == "" || task.AttemptCount != 1 || modelCalls.Load() != 1 {
-		t.Fatal("CI evidence did not yield one draft awaiting a human decision")
+	task = awaitDraft(evidenceTask)
+	awaitDraft(missingTask)
+	if modelCalls.Load() != 2 {
+		t.Fatal("each verified CI run must produce exactly one local model request")
 	}
 	checkGitHubCICommentApproval(t, store, owner, task)
 }

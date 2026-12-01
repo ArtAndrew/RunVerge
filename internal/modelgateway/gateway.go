@@ -45,6 +45,7 @@ type Config struct {
 }
 
 type Request struct {
+	OutputFormat     string
 	ID               string
 	Instructions     string
 	Goal             string
@@ -54,11 +55,12 @@ type Request struct {
 }
 
 type Result struct {
-	Text              string
-	ProviderRequestID string
-	InputTokens       int64
-	OutputTokens      int64
-	ToolCalls         []domain.ModelToolCall
+	OutputLimitReached bool `json:",omitempty"`
+	Text               string
+	ProviderRequestID  string
+	InputTokens        int64
+	OutputTokens       int64
+	ToolCalls          []domain.ModelToolCall
 }
 
 // OutcomeError intentionally contains no underlying error, URL, provider body,

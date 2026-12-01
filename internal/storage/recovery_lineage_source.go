@@ -75,7 +75,7 @@ func writeRecoveryLineageGenerationTx(ctx context.Context, tx pgx.Tx, schema str
 		return ErrRecoverySnapshotSource
 	}
 	var admissionReceiptTime string
-	if profile.CatalogSHA256 == recoverySQL031Catalog {
+	if profile.CatalogSHA256 == recoverySQL035Catalog {
 		admission, importSHA, err := readRecoveryLineageAdmission(ctx, tx, schema, receipt)
 		if err != nil {
 			return err

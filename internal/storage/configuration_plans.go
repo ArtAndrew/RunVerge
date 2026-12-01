@@ -394,6 +394,30 @@ func installMCPConnectionTx(ctx context.Context, tx pgx.Tx, org, id string, vers
 	return err
 }
 
+// Admission and apply both hold the organization row. A completed leaf can
+// still be needed for rework while its team root is awaiting a decision.
+func checkModelPresetChangeTx(ctx context.Context, tx pgx.Tx, org, target string) error {
+	var busy bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS (
+	 SELECT 1 FROM model_connections c
+	 JOIN tasks child ON (child.organization_id,child.model_connection_id,child.model_connection_version)=(c.organization_id,c.id,c.version)
+	 JOIN tasks root ON (root.organization_id,root.id)=(child.organization_id,child.root_id)
+	 WHERE c.organization_id=$1 AND c.id=$2 AND c.active AND
+	 (root.status NOT IN ('succeeded','failed','cancelled') OR child.status NOT IN ('succeeded','failed','cancelled'))
+	) OR EXISTS (
+	 SELECT 1 FROM configuration_verifications v JOIN model_connections c
+	 ON (c.organization_id,c.id,c.version)=(v.organization_id,v.target_id,v.resource_version)
+	 WHERE v.organization_id=$1 AND v.target_id=$2 AND v.kind='model' AND c.active AND v.status IN ('queued','sent')
+	)`, org, target).Scan(&busy)
+	if err != nil {
+		return err
+	}
+	if busy {
+		return domain.Err("conflict", "Finish the pending model tasks or connection checks before changing this response limit.", 409)
+	}
+	return nil
+}
+
 func (s *Store) ApplyConfigurationPlan(ctx context.Context, p domain.Principal, id, key string, in domain.ApplyConfigurationPlan) (json.RawMessage, error) {
 	if err := domain.ValidateConfigurationSnapshot(in.ExpectedVersion, in.PlanDigest); err != nil {
 		return nil, err
@@ -453,6 +477,11 @@ func (s *Store) ApplyConfigurationPlan(ctx context.Context, p domain.Principal, 
 			table := "model_connections"
 			if op.Scope.Kind == "mcp" {
 				table = "mcp_connections"
+			}
+			if d.PreservePendingModelTasks {
+				if e = checkModelPresetChangeTx(ctx, tx, p.OrganizationID, op.Scope.TargetID); e != nil {
+					return nil, e
+				}
 			}
 			if _, e = tx.Exec(ctx, "UPDATE "+table+" SET active=false WHERE organization_id=$1 AND id=$2 AND active", p.OrganizationID, op.Scope.TargetID); e != nil {
 				return nil, e

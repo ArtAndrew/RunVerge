@@ -1,0 +1,8 @@
+Compare these two offers for the purchasing team. Check the quantity, delivery and payment terms. Quote the source of any conflict and explain what the buyer should confirm before signing.
+
+[R1] Order 10 calibration kits. Delivery must be within 30 calendar days after ordering. Payment must be due at least 30 days after delivery.
+
+[A1] Alder Instruments quotation, submitted 3 March: 10 kits, delivery within 21 calendar days after ordering, payment due 30 days after delivery.
+[A2] Alder Instruments order terms, also submitted 3 March: full payment due 10 days after delivery. Both documents apply to this order. They do not specify which takes precedence.
+
+[B1] Birch Supply quotation: 10 kits, delivery within 28 calendar days after ordering, payment due 45 days after delivery.

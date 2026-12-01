@@ -41,7 +41,6 @@ func bindGitHubCIComment(t domain.Task, c domain.ToolConnection, in domain.Prepa
 
 type githubCIAdmission struct {
 	taskID       string
-	agentVersion int
 	maxPerHour   int
 	requireLocal bool
 }
@@ -95,8 +94,8 @@ func (s *Store) CreateGitHubCITask(ctx context.Context, p domain.Principal, run 
 	// timeouts still bound the single inference request independently.
 	one, seconds := 1, 3600
 	_, err := s.createTask(ctx, p, id, domain.CreateTask{
-		AgentID: agentID, Goal: goal, BudgetMicroUSD: budget, MaxRuns: &one, ExecutionTimeoutSeconds: &seconds,
-	}, &githubCIAdmission{taskID: id, agentVersion: agentVersion, maxPerHour: maxPerHour, requireLocal: requireLocal})
+		AgentID: agentID, AgentVersion: &agentVersion, Goal: goal, BudgetMicroUSD: budget, MaxRuns: &one, ExecutionTimeoutSeconds: &seconds,
+	}, &githubCIAdmission{taskID: id, maxPerHour: maxPerHour, requireLocal: requireLocal})
 	return err
 }
 

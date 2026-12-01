@@ -53,6 +53,14 @@ func recoveryAccountingCatalogVersion(catalog string) int {
 		return 30
 	case recoverySQL031Catalog:
 		return 31
+	case recoverySQL032Catalog:
+		return 32
+	case recoverySQL033Catalog:
+		return 33
+	case recoverySQL035Catalog:
+		return 35
+	case recoverySQL034Catalog:
+		return 34
 	default:
 		return 0
 	}

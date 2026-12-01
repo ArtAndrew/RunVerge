@@ -5,6 +5,7 @@ package main
 import (
 	"agentplatform.local/platform/internal/domain"
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -279,6 +280,10 @@ func describe(t reflect.Type) schema {
 			}
 			properties[field].(schema)["maximum"] = domain.MaxMaterialRevisions
 		}
+		if t.Name() == "CreateTask" {
+			properties["agent_version"].(schema)["maximum"] = math.MaxInt32
+			properties["agent_version"].(schema)["description"] = "Use this published version of the agent. If omitted, select the latest published version."
+		}
 		kinds := map[string]string{"Task": "task", "Run": "run", "Operation": "operation", "Action": "action", "Reservation": "reservation", "Approval": "approval", "ToolExecution": "tool_execution"}
 		if kind := kinds[t.Name()]; kind != "" {
 			states := []string{}
@@ -546,6 +551,9 @@ func describe(t reflect.Type) schema {
 				result["additionalProperties"] = false
 			}
 		}
+		if t.Name() == "Agent" || t.Name() == "CreateAgent" || t.Name() == "AgentDefinition" {
+			properties["output_format"].(schema)["enum"] = []string{"", domain.SupplierComparisonV1}
+		}
 		if t.Name() == "AvailableModel" || t.Name() == "ModelConnection" {
 			if t.Name() == "ModelConnection" {
 				properties["wire_profile"].(schema)["enum"] = []string{"", domain.ModelWireOpenRouterTextV1}
@@ -732,6 +740,7 @@ func main() {
 		{"/tasks/{id}/tool-executions/{execution_id}/reconcile", "post", "ReconcileToolExecution", "ToolExecutionView", "200", false},
 		{"/models", "get", "", "AvailableModel", "200", true},
 		{"/agents", "post", "CreateAgent", "Agent", "201", false}, {"/agents", "get", "", "Agent", "200", true},
+		{"/agents/{id}/versions/{version}", "get", "", "Agent", "200", false},
 		{"/agents/{id}/publish", "post", "PublishAgent", "Agent", "200", false},
 		{"/tasks", "post", "CreateTask", "Task", "201", false}, {"/tasks", "get", "", "Task", "200", true},
 		{"/tasks/{id}", "get", "", "Task", "200", false}, {"/tasks/{id}/cancel", "post", "EmptyCommand", "Task", "200", false},
@@ -774,7 +783,11 @@ func main() {
 			if strings.Contains(ep.path, "{"+name+"}") {
 				value := schema{"type": "string", "minLength": 1, "maxLength": 128}
 				if name == "version" {
-					value = schema{"type": "integer", "minimum": 1, "maximum": domain.MaxMaterialRevisions}
+					maximum := domain.MaxMaterialRevisions
+					if ep.path == "/agents/{id}/versions/{version}" {
+						maximum = math.MaxInt32
+					}
+					value = schema{"type": "integer", "minimum": 1, "maximum": maximum}
 				}
 				params = append(params, schema{"name": name, "in": "path", "required": true, "schema": value})
 			}

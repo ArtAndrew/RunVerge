@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: Elastic-2.0
+services:
+  api:
+    environment:
+      RUNVERGE_GITHUB_CI_SOURCES: /run/runverge/github-ci-sources
+    volumes:
+      - type: bind
+        source: ${RUNVERGE_PRIVATE_DIR:-./private}/github-ci-sources/receivers
+        target: /run/runverge/github-ci-sources
+        read_only: true
+        bind:
+          create_host_path: false
+  worker:
+    env_file:
+      - path: ${RUNVERGE_PRIVATE_DIR:-./private}/github-ci-sources/comment.env
+        required: false

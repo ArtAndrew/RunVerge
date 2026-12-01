@@ -27,6 +27,13 @@ type LoginTransaction struct {
 type BrowserSession struct {
 	ID, TokenHash, PrincipalID, Issuer, Subject string
 	AuthenticatedAt, CreatedAt, ExpiresAt       time.Time
+	OIDCClientID, OIDCSessionDigest             string
+}
+
+// ProviderSessionLogout scopes a verified notification to one provider session.
+// Subject is optional. Only the digest of the provider's session ID is stored.
+type ProviderSessionLogout struct {
+	Issuer, ClientID, SessionDigest, Subject string
 }
 
 // LoginStore must be implemented by durable transactional storage in production.
@@ -45,8 +52,12 @@ type LoginStore interface {
 	CreateSession(ctx context.Context, session BrowserSession, previousTokenHash string) error
 	GetSession(ctx context.Context, tokenHash string) (BrowserSession, error)
 	// CAS against an active old session; preserve principal, issuer, subject,
-	// AuthenticatedAt and absolute ExpiresAt. Revoke old and create new atomically.
+	// provider session binding, AuthenticatedAt and absolute ExpiresAt.
+	// Revoke old and create new atomically.
 	RotateSession(ctx context.Context, oldTokenHash string, replacement BrowserSession) error
 	// Idempotent browser-session revocation; never a global IdP logout.
 	RevokeSession(ctx context.Context, tokenHash string) error
+	// Revoke matching browser sessions and prevent a pending login from creating
+	// another session for the revoked provider session.
+	RevokeProviderSession(ctx context.Context, event ProviderSessionLogout) error
 }

@@ -55,7 +55,7 @@ def verify(evidence, image):
                 'permission denied', 'operation not permitted', 'read-only file system',
                 'no such file or directory', 'file exists', 'address already in use',
                 'failed to create task', 'failed to start', 'failed to stop',
-                'error response from daemon', 'no containers to start',
+                'error response from daemon', 'no containers to start', 'unknown flag',
                 'live runtime source witness not confirmed',
                 'private recovery files unavailable', 'snapshot', 'archive',
             ) if label in diagnostic]

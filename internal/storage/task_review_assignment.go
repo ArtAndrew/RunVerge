@@ -25,9 +25,15 @@ const namedReviewer = `SELECT COALESCE((
  AND payload_version=1 AND data->>'candidate_id'=$3
  ORDER BY sequence DESC LIMIT 1),'')`
 
-func taskReviewPermission(ctx context.Context, tx pgx.Tx, p domain.Principal, id, candidateID string) error {
+func taskNamedReviewerTx(ctx context.Context, tx pgx.Tx, organization, taskID, candidateID string) (string, error) {
 	var reviewer string
-	if err := tx.QueryRow(ctx, namedReviewer, p.OrganizationID, id, candidateID).Scan(&reviewer); err != nil {
+	err := tx.QueryRow(ctx, namedReviewer, organization, taskID, candidateID).Scan(&reviewer)
+	return reviewer, err
+}
+
+func taskReviewPermission(ctx context.Context, tx pgx.Tx, p domain.Principal, id, candidateID string) error {
+	reviewer, err := taskNamedReviewerTx(ctx, tx, p.OrganizationID, id, candidateID)
+	if err != nil {
 		return err
 	}
 	if reviewer == "" {
@@ -159,9 +165,13 @@ func (s *Store) AssignTaskReviewer(ctx context.Context, p domain.Principal, id, 
 			if err != nil {
 				return nil, err
 			}
-			return task, emit(ctx, tx, p.OrganizationID, id, "task.review_assigned", map[string]any{
-				"candidate_id": in.CandidateID, "reviewer_principal_id": in.ReviewerPrincipalID,
-				"assigned_by_principal_id": p.ID, "task_version": task.Version,
-			})
+			return task, emitTaskReviewAssignment(ctx, tx, task, in.ReviewerPrincipalID, p.ID)
 		})
+}
+
+func emitTaskReviewAssignment(ctx context.Context, tx pgx.Tx, task domain.Task, reviewer, assignedBy string) error {
+	return emit(ctx, tx, task.OrganizationID, task.ID, "task.review_assigned", map[string]any{
+		"candidate_id": task.CandidateID, "reviewer_principal_id": reviewer,
+		"assigned_by_principal_id": assignedBy, "task_version": task.Version,
+	})
 }

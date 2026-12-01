@@ -127,7 +127,7 @@ func PlanRecoverySourceRetirement(ctx context.Context, admin *pgx.Conn, source *
 	if err != nil || id.SystemID != l.SystemID || id.DatabaseOID == l.DatabaseOID || !isComposeRetirementMaintenance(admin) {
 		return empty, ErrRecoverySourceRetirement
 	}
-	oid, name, state, err := witnessRecoveryFenceDatabase(ctx, admin, source)
+	oid, name, state, err := witnessRecoveryFenceDatabase(ctx, admin, source, l.EvidenceSchemaSHA256)
 	if err != nil || oid != l.DatabaseOID || name != "runverge" || state.State != "normal" || state.InstallationID != l.SourceID {
 		return empty, ErrRecoverySourceRetirement
 	}

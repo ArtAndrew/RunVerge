@@ -4,6 +4,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -96,8 +97,30 @@ func recoveryExecutionHistoryQueries(schema string) []string {
  WHERE d.decision<>'accept' OR d.task_id<>t.id OR t.status<>'succeeded'
  OR t.candidate_id IS DISTINCT FROM d.candidate_id OR t.current_run_id IS DISTINCT FROM d.run_id
  OR t.result IS DISTINCT FROM a.content OR d.task_version_after>t.version)`)
+	queries = append(queries, `WITH RECURSIVE manual AS (
+ SELECT t.organization_id,t.id AS task_id,t.parent_id,t.version,c.id,c.run_id,c.operation_id,c.parent_candidate_id,
+ o.status AS operation_status,r.status AS run_status
+ FROM {tasks} t JOIN {task_candidates} c ON c.organization_id=t.organization_id AND c.task_id=t.id
+ AND c.id=t.candidate_id AND c.run_id=t.current_run_id
+ JOIN {operations} o ON o.organization_id=c.organization_id AND o.task_id=c.task_id AND o.id=c.operation_id AND o.run_id=c.run_id
+ JOIN {runs} r ON r.organization_id=c.organization_id AND r.task_id=c.task_id AND r.id=c.run_id
+ WHERE c.source='material' AND (o.status='failed' OR r.status='failed')
+ AND ((t.status='waiting_input' AND t.waiting_reason='material_candidate_pending') OR (t.status='succeeded' AND t.accepted_decision_id IS NOT NULL))
+), ancestors(organization_id,task_id,run_id,operation_id,origin,id,parent_candidate_id,source,depth) AS (
+ SELECT m.organization_id,m.task_id,m.run_id,m.operation_id,m.id,p.id,p.parent_candidate_id,p.source,1
+ FROM manual m JOIN {task_candidates} p ON p.organization_id=m.organization_id AND p.task_id=m.task_id
+ AND p.run_id=m.run_id AND p.operation_id=m.operation_id AND p.id=m.parent_candidate_id
+ UNION ALL
+ SELECT a.organization_id,a.task_id,a.run_id,a.operation_id,a.origin,p.id,p.parent_candidate_id,p.source,a.depth+1
+ FROM ancestors a JOIN {task_candidates} p ON p.organization_id=a.organization_id AND p.task_id=a.task_id
+ AND p.run_id=a.run_id AND p.operation_id=a.operation_id AND p.id=a.parent_candidate_id
+ WHERE a.source='material' AND a.depth<`+strconv.Itoa(domain.MaxMaterialPublications)+`
+) SELECT NOT EXISTS(SELECT 1 FROM manual m WHERE m.parent_id IS NOT NULL OR m.operation_status<>'failed' OR m.run_status<>'failed' OR NOT EXISTS(
+ SELECT 1 FROM ancestors a JOIN {task_decisions} d ON d.organization_id=a.organization_id AND d.task_id=a.task_id
+ AND d.run_id=a.run_id AND d.candidate_id=a.id WHERE a.organization_id=m.organization_id AND a.origin=m.id
+ AND d.decision='request_changes' AND d.method='authorized_user_decision' AND d.task_version_after<m.version))`)
 	// Identifiers come only from this fixed list, never archived SQL or names.
-	tables := []string{"runs", "tasks", "tool_executions", "tool_connections", "reservations", "actions", "approvals", "task_candidates", "model_tool_proposals", "model_candidates", "model_turns", "tool_outcome_receipts", "artifacts", "task_decisions"}
+	tables := []string{"runs", "tasks", "operations", "tool_executions", "tool_connections", "reservations", "actions", "approvals", "task_candidates", "model_tool_proposals", "model_candidates", "model_turns", "tool_outcome_receipts", "artifacts", "task_decisions"}
 	pairs := []string{}
 	for _, table := range tables {
 		pairs = append(pairs, "{"+table+"}", pgx.Identifier{schema, table}.Sanitize())
@@ -147,7 +170,7 @@ func recoveryCheckToolIntents(ctx context.Context, tx pgx.Tx, schema string) err
 func recoveryCheckModelIntents(ctx context.Context, tx pgx.Tx, schema string) error {
 	q := func(n string) string { return pgx.Identifier{schema, n}.Sanitize() }
 	rows, err := tx.Query(ctx, `SELECT r.organization_id,r.id,r.task_id,o.run_id,r.operation_id,r.charge_key,r.provider,r.price_version,r.amount_microusd,a.intent_hash,
- t.owner_id,t.agent_id,t.agent_version,t.goal,g.instructions,g.model,g.tools,g.model_tools,u.input_context,u.input_digest,m.messages_json,m.messages_digest,m.ordinal,c.profile
+ t.owner_id,t.agent_id,t.agent_version,t.goal,g.instructions,COALESCE(to_jsonb(g)->>'output_format',''),g.model,g.tools,g.model_tools,u.input_context,u.input_digest,m.messages_json,m.messages_digest,m.ordinal,c.profile
  FROM `+q("reservations")+` r JOIN `+q("tasks")+` t ON t.organization_id=r.organization_id AND t.id=r.task_id
  JOIN `+q("operations")+` o ON o.organization_id=r.organization_id AND o.id=r.operation_id
  JOIN `+q("runs")+` u ON u.organization_id=o.organization_id AND u.id=o.run_id
@@ -165,7 +188,7 @@ func recoveryCheckModelIntents(ctx context.Context, tx pgx.Tx, schema string) er
 		var amount int64
 		var tools, pins, profile []byte
 		var ordinal int
-		if rows.Scan(&s.OrganizationID, &id, &s.TaskID, &s.RunID, &s.OperationID, &key, &provider, &price, &amount, &intent, &s.TaskOwnerID, &s.AgentID, &s.AgentVersion, &s.Goal, &s.Instructions, &s.Price.Model, &tools, &pins, &s.RunInput, &inputDigest, &transcript, &transcriptDigest, &ordinal, &profile) != nil {
+		if rows.Scan(&s.OrganizationID, &id, &s.TaskID, &s.RunID, &s.OperationID, &key, &provider, &price, &amount, &intent, &s.TaskOwnerID, &s.AgentID, &s.AgentVersion, &s.Goal, &s.Instructions, &s.OutputFormat, &s.Price.Model, &tools, &pins, &s.RunInput, &inputDigest, &transcript, &transcriptDigest, &ordinal, &profile) != nil {
 			return ErrRecoveryExecutionHistory
 		}
 		var c domain.ModelConnection

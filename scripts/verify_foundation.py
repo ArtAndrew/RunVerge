@@ -79,7 +79,7 @@ def source_manifest():
             if directory=='tests' and 'report' in p.name:
                 continue # Generated evidence is output, not a test input.
             result[str(p.relative_to(ROOT))]=hashlib.sha256(p.read_bytes()).hexdigest()
-    for name in ['go.mod','go.sum','web/package.json','web/pnpm-lock.yaml','web/tsconfig.json','web/vite.config.ts','web/index.html','packages/typescript-sdk/package.json','packages/typescript-sdk/pnpm-lock.yaml']:
+    for name in ['examples/supplier-offers/02-missing-freight.txt','go.mod','go.sum','web/package.json','web/pnpm-lock.yaml','web/tsconfig.json','web/vite.config.ts','web/index.html','packages/typescript-sdk/package.json','packages/typescript-sdk/pnpm-lock.yaml']:
         p=ROOT/name
         if p.exists(): result[name]=hashlib.sha256(p.read_bytes()).hexdigest()
     return result

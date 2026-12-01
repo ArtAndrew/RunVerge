@@ -137,7 +137,7 @@ func decodeProfileResult(body []byte, outputLimit int, tools []domain.ModelToolD
 	if len(calls) != 0 && !contentText(text, maxResponseBytes) {
 		return Result{}, unknown("invalid_completion")
 	}
-	result := Result{Text: text, InputTokens: inputTokens, OutputTokens: outputTokens, ToolCalls: calls}
+	result := Result{Text: text, OutputLimitReached: choice["finish_reason"] == "length", InputTokens: inputTokens, OutputTokens: outputTokens, ToolCalls: calls}
 	if id, ok := root["id"].(string); ok && safeASCII(id, 256) {
 		result.ProviderRequestID = id
 	}

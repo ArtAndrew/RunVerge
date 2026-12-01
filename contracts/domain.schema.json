@@ -301,6 +301,13 @@
         "organization_id": {
           "type": "string"
         },
+        "output_format": {
+          "enum": [
+            "",
+            "supplier_comparison_v1"
+          ],
+          "type": "string"
+        },
         "published": {
           "type": "boolean"
         },
@@ -431,6 +438,13 @@
           "minLength": 1,
           "type": "string",
           "x-max-utf8-bytes": 120
+        },
+        "output_format": {
+          "enum": [
+            "",
+            "supplier_comparison_v1"
+          ],
+          "type": "string"
         },
         "team": {
           "additionalProperties": false,
@@ -3715,6 +3729,13 @@
           "type": "string",
           "x-max-utf8-bytes": 120
         },
+        "output_format": {
+          "enum": [
+            "",
+            "supplier_comparison_v1"
+          ],
+          "type": "string"
+        },
         "team": {
           "additionalProperties": false,
           "properties": {
@@ -4060,6 +4081,21 @@
             "viewer"
           ],
           "type": "string"
+        },
+        "sso": {
+          "properties": {
+            "expected_issuer": {
+              "type": "string"
+            },
+            "subject": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "expected_issuer",
+            "subject"
+          ],
+          "type": "object"
         }
       },
       "required": [
@@ -4109,6 +4145,12 @@
           "minLength": 1,
           "type": "string",
           "x-max-utf8-bytes": 128
+        },
+        "agent_version": {
+          "description": "Use this published version of the agent. If omitted, select the latest published version.",
+          "maximum": 2147483647,
+          "minimum": 1,
+          "type": "integer"
         },
         "budget_microusd": {
           "maximum": 1000000000000,
@@ -9453,6 +9495,9 @@
         "self_management_allowed": {
           "const": false,
           "type": "boolean"
+        },
+        "sso_enrollment_issuer": {
+          "type": "string"
         }
       },
       "required": [

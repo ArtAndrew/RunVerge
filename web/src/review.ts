@@ -1,4 +1,5 @@
 import {t} from './i18n.ts'
+import {readComparison} from './offerEvidence.ts'
 import type {CurrentIdentity, Artifact, Task, TaskCandidate, ReviewDecision, ReviewTask, RetryTask} from './api'
 
 export const reviewLabels: Record<ReviewDecision,string> = {accept:'Принять результат',reject:'Отклонить и завершить',request_changes:'Запросить доработку'}
@@ -7,7 +8,12 @@ export interface ReviewSnapshot {task:Task;candidate:TaskCandidate;artifact:Arti
 export function mayReviewTask(identity:CurrentIdentity|null,task:Task):boolean {
  return Boolean(identity&&identity.principal_kind==='human'&&identity.organization_id===task.organization_id&&(identity.permissions.includes('tasks.review_any')||(identity.principal_id===task.owner_id&&identity.permissions.includes('tasks.review_own'))))
 }
-export function reviewDecisions(source:string):ReviewDecision[]{return source==='model_tools'?['request_changes','reject']:['accept','request_changes','reject']}
+export function reviewDecisions(source:string, artifact?:Artifact):ReviewDecision[] {
+  if (source==='model_tools' || (source==='model' && artifact?.provenance?.output_format==='supplier_comparison_v1' && !readComparison(artifact.content))) {
+    return ['request_changes','reject']
+  }
+  return ['accept','request_changes','reject']
+}
 
 export function freshExecutionMetadata(task:Task):boolean {
   return Boolean(task.current_run_id && Number.isSafeInteger(task.attempt_count) && task.attempt_count!>=1 && Number.isSafeInteger(task.max_runs) && task.max_runs!>=1 && task.max_runs!<=10 && task.attempt_count!<=task.max_runs! && typeof task.execution_deadline==='string' && Number.isFinite(Date.parse(task.execution_deadline)))
@@ -28,7 +34,7 @@ export async function bindCandidate(task:Task,candidates:TaskCandidate[],artifac
 }
 
 export function reviewPayload(snapshot:ReviewSnapshot,decision:ReviewDecision,reason:string):ReviewTask {
-  if (!reviewDecisions(snapshot.candidate.source).includes(decision)) throw new Error('Этот материал не допускает выбранного решения.')
+  if (!reviewDecisions(snapshot.candidate.source,snapshot.artifact).includes(decision)) throw new Error('Этот материал не допускает выбранного решения.')
   validateText(reason,4096,'Комментарий')
   if (decision!=='accept' && !reason.trim()) throw new Error('Укажите причину решения.')
   return {expected_version:snapshot.task.version,candidate_id:snapshot.candidate.id,artifact_id:snapshot.artifact.id,artifact_version:snapshot.artifact.version,content_digest:snapshot.candidate.content_digest,decision,...(reason ? {reason}: {})}

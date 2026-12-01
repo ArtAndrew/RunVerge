@@ -426,14 +426,17 @@ class Client:
         budget_microusd: int,
         *,
         idempotency_key: str,
+        agent_version: int | None = None,
         max_runs: int | None = None,
         execution_timeout_seconds: int | None = None,
     ) -> Task:
-        """Submit work. The budget is an integer number of millionths of USD."""
+        """Submit work using a published agent version, or the latest when omitted."""
         _nonempty(goal, "goal")
         _nonempty(agent_id, "agent_id")
         _integer(budget_microusd, "budget_microusd", minimum=1, maximum=1_000_000_000_000)
         body = {"goal": goal, "agent_id": agent_id, "budget_microusd": budget_microusd}
+        if agent_version is not None:
+            body["agent_version"] = _integer(agent_version, "agent_version", minimum=1, maximum=2_147_483_647)
         if max_runs is not None:
             body["max_runs"] = _integer(max_runs, "max_runs", minimum=1, maximum=10)
         if execution_timeout_seconds is not None:
@@ -638,6 +641,16 @@ class Client:
             "GET", "/agents", query={"cursor": cursor, "limit": limit},
         )))
 
+    def published_agent_version(self, agent_id: str, version: int) -> Agent:
+        """Read one published version in the current organization."""
+        path_id = _identifier(agent_id, "agent_id")
+        _integer(version, "version", minimum=1, maximum=2_147_483_647)
+        agent = self._object(self._request("GET", f"/agents/{path_id}/versions/{version}"))
+        if (agent.get("organization_id") != self.organization_id or agent.get("id") != agent_id
+                or type(agent.get("version")) is not int or agent["version"] != version or agent.get("published") is not True):
+            raise ProtocolError("The response does not match the requested published agent version")
+        return cast(Agent, agent)
+
     def list_models(self, *, cursor: str | None = None, limit: int | None = None) -> Page[AvailableModel]:
         """List available organization model profiles, without credentials/endpoints."""
         if limit is not None:
@@ -668,6 +681,7 @@ class Client:
         tools: list[str] | None = None,
         budget_microusd: int | None = None,
         team: TeamDefinition | None = None,
+        output_format: str | None = None,
     ) -> Agent:
         """Create a draft; publish its expected version before creating tasks.
 
@@ -678,6 +692,10 @@ class Client:
             "name": _nonempty(name, "name"),
             "instructions": _nonempty(instructions, "instructions"),
         }
+        if output_format is not None:
+            if output_format != "supplier_comparison_v1":
+                raise ValueError("unsupported output_format")
+            definition["output_format"] = output_format
         if model is not None:
             definition["model"] = _nonempty(model, "model")
         if tools is not None:

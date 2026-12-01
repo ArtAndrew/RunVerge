@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: Elastic-2.0
 // UI copy only. User/model text and API payloads remain unchanged.
 export const deAdmin: Record<string, string> = {
+  "Укажите имя, роль и способ входа нового участника.": "Geben Sie Name, Rolle und Anmeldemethode des neuen Mitglieds ein.",
+  "Способ входа": "Anmeldemethode",
+  "Корпоративная учётная запись": "Unternehmenskonto",
+  "Настроить вход позже": "Anmeldung später einrichten",
+  "Идентификатор корпоративной учётной записи": "ID des Unternehmenskontos",
+  "Возьмите постоянный идентификатор пользователя у администратора входа. В стандартной настройке Keycloak это ID в карточке пользователя.": "Fragen Sie die für die Identitätsverwaltung zuständige Person nach der dauerhaften Benutzer-ID. Bei einer Standardkonfiguration von Keycloak finden Sie die ID im Benutzerprofil.",
+  "Проверьте идентификатор корпоративной учётной записи.": "Prüfen Sie die ID des Unternehmenskontos.",
+  "Настройки корпоративного входа изменились. Откройте форму заново.": "Die Einstellungen für die Unternehmensanmeldung haben sich geändert. Öffnen Sie das Formular erneut.",
+  "Участник «{p0}» добавлен. Теперь он может войти через корпоративную учётную запись.": "{p0} wurde hinzugefügt und kann sich jetzt mit dem Unternehmenskonto anmelden.",
   "Участник добавлен": "Mitglied hinzugefügt",
   "Доступ изменён": "Zugriff geändert",
   "Прежние входы отозваны": "Frühere Anmeldungen widerrufen",

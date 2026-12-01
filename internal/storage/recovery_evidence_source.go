@@ -3,11 +3,13 @@ package storage
 
 import (
 	"context"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"net/netip"
 	"os"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // OpenRecoveryEvidenceSource accepts only the direct numeric native-Docker
@@ -40,6 +42,17 @@ func OpenRecoveryEvidenceSource(ctx context.Context, dsn string, expected Recove
 	var allowed bool
 	err = p.QueryRow(ctx, `SELECT s.system_identifier::text,d.oid,r.installation_id,NOT pg_catalog.pg_is_in_recovery() AND u.rolsuper AND current_setting('server_version_num')::int BETWEEN 180000 AND 189999 FROM pg_catalog.pg_control_system() s,pg_catalog.pg_database d,public.runtime_recovery_control r,pg_catalog.pg_roles u WHERE d.datname=current_database() AND r.singleton AND r.state='normal' AND u.rolname=current_user`).Scan(&system, &oid, &source, &allowed)
 	if err != nil || !allowed || system != expected.SystemID || oid != expected.DatabaseOID || source != expected.SourceID {
+		p.Close()
+		return nil, ErrRecoverySnapshotSource
+	}
+	tx, err := p.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
+		p.Close()
+		return nil, ErrRecoverySnapshotSource
+	}
+	header, _, err := recoverySnapshotInspect(ctx, tx, "public", nil, true)
+	rollbackErr := tx.Rollback(ctx)
+	if err != nil || rollbackErr != nil || header.Metadata.SourceID != expected.SourceID {
 		p.Close()
 		return nil, ErrRecoverySnapshotSource
 	}

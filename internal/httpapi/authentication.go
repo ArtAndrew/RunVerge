@@ -20,7 +20,8 @@ func (s *Server) mountAuthentication(mux *http.ServeMux) {
 		s.ok(w, 200, map[string]bool{"oidc_enabled": s.Login != nil}, "")
 	})
 	mux.HandleFunc("GET /auth/organizations", s.browserOrganizations)
-	for _, path := range []string{identity.LoginStartPath, identity.LoginCallbackPath, identity.SessionPath, identity.SessionRotatePath, identity.LogoutPath} {
+	for _, path := range []string{identity.LoginStartPath, identity.LoginCallbackPath, identity.SessionPath,
+		identity.SessionRotatePath, identity.LogoutPath, identity.BackchannelLogoutPath} {
 		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 			if s.Login == nil {
 				s.fail(w, r, domain.NotFound)

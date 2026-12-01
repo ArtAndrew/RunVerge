@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Elastic-2.0
 import {t} from './i18n.ts'
-import type {CreateMaterial,Material,MaterialContent,PublishMaterial,ReviseMaterial,Task} from './api'
+import type {CreateMaterial,Material,MaterialContent,PublishMaterial,ReviseMaterial,Task,TaskCandidate} from './api'
 import {freshExecutionMetadata,validateText} from './review.ts'
 
 export const materialLimits={content:262144,name:120,reason:4096,versions:128} as const
@@ -32,14 +32,18 @@ export async function bindMaterialContent(task:Task,head:Material,body:MaterialC
   if(await textDigest(body.content)!==revision.content_digest)throw new Error('Контрольная сумма материала не совпала. Публикация заблокирована.')
   return {revision:{...revision},content:body.content}
 }
-export function publicationBlockReason(task:Task):string|null {
-  if(task.waiting_reason==='model_tools_pending')return 'Сначала завершите предложения инструментов и получите итоговый ответ модели. Этот пакет действий нельзя заменить итоговым материалом.'
+export function isReturnedDraft(task:Task):boolean {
+  return task.status==='blocked' && task.waiting_reason==='candidate_changes_requested' && !task.parent_id
+}
+
+export function publicationBlockReason(task:Task, source?:TaskCandidate['source']):string|null {
+  if(source==='model_tools'||task.waiting_reason==='model_tools_pending')return 'Сначала завершите предложения инструментов и получите итоговый ответ модели. Этот пакет действий нельзя заменить итоговым материалом.'
   if(!freshExecutionMetadata(task)||!task.candidate_id)return 'Обновите задачу: нужен текущий черновик и сведения о попытке.'
-  if(task.status!=='waiting_input')return 'Предложить материал можно только пока задача ожидает решения. Сохранение черновика доступно отдельно.'
+  if(task.status!=='waiting_input'&&!isReturnedDraft(task))return 'Задача сейчас не принимает новые версии результата. Черновик можно сохранить отдельно.'
   return null
 }
-export async function bindMaterialPublication(task:Task,head:Material,body:MaterialContent):Promise<MaterialPublishSnapshot>{
-  const blocked=publicationBlockReason(task);if(blocked)throw new Error(blocked)
+export async function bindMaterialPublication(task:Task,head:Material,body:MaterialContent,source?:TaskCandidate['source']):Promise<MaterialPublishSnapshot>{
+  const blocked=publicationBlockReason(task,source);if(blocked)throw new Error(blocked)
   version(task.version);nonblank(task.candidate_id!,128,'Текущий черновик')
   const verified=await bindMaterialContent(task,head,body)
   if(!verified.content.trim())throw new Error('Перед публикацией добавьте непустой итоговый текст.')

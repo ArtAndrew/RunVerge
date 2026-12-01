@@ -276,8 +276,33 @@ writing a private scope file. Include one owner per selected organization.
 
 For an owner who uses SSO, include `oidc_issuer` and `oidc_subject` in that
 entry. Obtain both from the trusted identity provider and match the organization's
-login policy. The user starts a fresh SSO session. Each organization still
-requires an explicit membership in this request.
+login policy.
+
+Use the optional `members` list for regular SSO members whose current access
+you have confirmed independently. Each entry needs the organization ID, a
+display name and the exact issuer and subject. The selected backup must
+contain an active human with that identity and an active `member` role in that
+organization. A missing or disabled membership, an issuer mismatch or a
+different historical role rejects the whole admission. Include each organization
+separately when the same person should have access to more than one. Use the
+same display name for that identity across entries. A scope file can include up
+to 512 member entries.
+
+```json
+{
+  "owners": [{"organization_id":"ORG_ID_FROM_REVIEW","display_name":"Reviewed owner"}],
+  "members": [{
+    "organization_id":"ORG_ID_FROM_REVIEW",
+    "display_name":"Reviewed member",
+    "oidc_issuer":"https://identity.example.test",
+    "oidc_subject":"SUBJECT_FROM_IDENTITY_PROVIDER"
+  }]
+}
+```
+
+Approved users sign in again and receive fresh identities for their reviewed
+organizations. Historical tasks, decisions, identities and credentials remain
+part of the recovered history.
 
 ```sh
 platform recovery handoff-enable \
@@ -285,7 +310,7 @@ platform recovery handoff-enable \
   --peer-journal "$PRIVATE/observer-journal.json" \
   --peer-trust "$PRIVATE/observer-trust.json" \
   --peer-receipt "$PRIVATE/peer-review.json" \
-  --scopes-file "$PRIVATE/reviewed-owners.json" \
+  --scopes-file "$PRIVATE/reviewed-scope.json" \
   --operator-reference "CHANGE_RECORD" \
   --private-output "$PRIVATE/admitted-runtime.json" \
   --confirm-current-authority
@@ -307,3 +332,34 @@ platform recovery handoff-enable-inspect \
 after interrupted output. The fresh login can run new work in the reviewed
 organizations. Historical tasks and sessions stay fenced, and outstanding
 liabilities remain available for accounting.
+
+### Start the recovered Compose application
+
+Use the unpacked organization bundle for this Linux host. Extract its
+matching operator to an owned mode-0700 directory. The helper verifies the
+binary against the bundle and uses it for the recovery commands above.
+
+```sh
+python3 scripts/compose_handoff.py operator --out "$PRIVATE/platform"
+```
+
+Prepare a new Compose project and private settings with
+[`organization_setup.py`](ORGANIZATION-BUNDLE.md#prepare-organization-settings).
+Use the reviewed identity provider. The admitted PostgreSQL endpoint needs
+`sslmode=verify-full` and an explicit `sslrootcert` file. The same address
+must be reachable from the operator host and the Compose services.
+
+After the signed handoff and current access approval, run:
+
+```sh
+python3 scripts/compose_handoff.py start --directory "$SETTINGS" \
+  --operator "$PRIVATE/platform" --private-output "$PRIVATE/admitted-runtime.json"
+```
+
+The helper confirms the recorded admission, prepares its restricted database
+role for SSO sessions, installs the connection in a private settings file and starts the API and workers using
+the existing recovered database. PostgreSQL maintenance continues through
+the separately provisioned database. Keep using the saved
+`$SETTINGS/compose.env` for subsequent starts. Repeat the command with the
+same inputs after interrupted startup. Approved employees sign in again
+with their current identity provider.

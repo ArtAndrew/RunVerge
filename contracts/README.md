@@ -1,15 +1,6 @@
 # Public contract 0.14.0
 
-Status: revision0.14 adds explicit local-model accounting, safe request bounds
-and a full-subtree unknown-reservation count; see [LOCAL-MODELS.md](LOCAL-MODELS.md).
-The current-core checkpoint (internal historical reference omitted) passed11/11 groups;
-full release acceptance remains incomplete. Revision0.13 added the product capability catalogue across HTTP, CLI,
-SDKs, Workspace and the private MCP adapter. Its current verification is
-separate from the saved main-profile0.12 deployment with SQL020.
-CORE-0.12.md (internal historical reference omitted) and the
-deployment evidence (internal historical reference omitted)
-remain historical evidence for that revision. No new migration is required.
-Full enterprise/provider release readiness remains unaccepted.
+[0.14.0-dev.beta1-organization.15](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15). The organization bundle uses API revision `0.14.0`. Use the protocol version in request headers.
 
 `GET /capabilities` describes implemented operations, support profiles, effective
 role observations and six onboarding personas. It grants no authority and does
@@ -36,9 +27,11 @@ Mutations require `Idempotency-Key` (1–128 safe printable ASCII characters). S
 
 `GET /models?cursor=...&limit=...` lists administrator-installed active models with safe limits and declared pricing assumptions. It does not expose endpoint credentials or secret references. Nonfixture agents must select an installed model. Revision0.7 allows up to16 distinct installed tool IDs on a model agent and returns readonly `model_tools` version/profile/schema pins; fixture/coordinator agents cannot declare tools. [MODEL-TOOLS.md](MODEL-TOOLS.md) specifies native calls, intermediate proposals and durable continuation.
 
+Use `GET /agents/{id}/versions/{version}` to open the published version a colleague shared. This read requires `agents.read` in the current organization. A draft, an unknown version and a version belonging to another organization all return 404.
+
 ## Tasks
 
-`POST /tasks`: `{goal,agent_id,budget_microusd,max_runs?,execution_timeout_seconds?}` → Task (201), pinned to a published agent version. `max_runs` is 1–10, default 3; execution timeout is 1–2592000 seconds, default 86400. These lifetime limits cannot reset on retry. `GET /tasks` → list ordered by created_at,id descending; `cursor` is opaque. `GET /tasks/{id}` → Task. `POST /tasks/{id}/cancel`: `{}` → Task, idempotent terminal handling and cancellation of nonterminal descendants. Once a managed child's result is consumed, decide or cancel through its parent/root.
+`POST /tasks`: `{goal,agent_id,agent_version?,budget_microusd,max_runs?,execution_timeout_seconds?}` → Task (201). Supply `agent_version` to run a specific published version in your organization. An unavailable version returns 404. Omit it to use the latest published version at creation. Reusing an idempotency key preserves the original task and version. Changing the requested version under that key returns 409. `max_runs` is 1–10, default 3; execution timeout is 1–2592000 seconds, default 86400. These lifetime limits cannot reset on retry. `GET /tasks` → list ordered by created_at,id descending; `cursor` is opaque. `GET /tasks/{id}` → Task. `POST /tasks/{id}/cancel`: `{}` → Task, idempotent terminal handling and cancellation of nonterminal descendants. Once a managed child's result is consumed, decide or cancel through its parent/root.
 
 `GET /tasks?view=attention` reads the decision queue for the current organization with `tasks.read`. It selects `waiting_input`, `waiting_approval` and `blocked`, excluding an in-flight tool request, an internal team dependency and a draft that belongs to a child task. Child tool approvals and uncertain outcomes are included. Review the combined team result on its parent. A queue entry identifies work to inspect. Decisions and dispatch still need their own permissions and current versions.
 
@@ -57,6 +50,8 @@ Revision 0.4 adds `POST /tasks/{id}/review`, `POST /tasks/{id}/retry` and `GET /
 Event sequence allocation is serialized until commit within an organization, so a visible later cursor cannot overtake an earlier uncommitted event. Initial pending-task admission limit is 1000 per organization, including waiting and blocked tasks; reaching it returns retryable unavailable/503. This is bounded admission, not the finished fair scheduler or API rate-limiting system.
 
 `GET /tasks/{id}/artifacts?cursor=...&limit=...` → paginated Artifact list (default20/max100). `GET /tasks/{id}/artifacts/{artifact_id}?version=1` returns one exact immutable version (default1). Fields: id, organization_id, task_id, name, media_type, content:text, version:int, created_at, provenance:object. Initial inline artifacts are text capped at 256 KiB; object storage is required before full large-file acceptance.
+
+For a coordinator artifact, `provenance.output_limited_artifacts` lists the selected child artifact IDs whose model reported a length limit. Both artifact list and detail reads derive this field from the stored candidate bindings. It also applies to previously stored results. Clients should match IDs to the corresponding manifest members. Absence of a reported cutoff does not establish completeness. The manifest content and its review digest stay unchanged.
 
 ## Current identity and collaborative materials (0.5)
 

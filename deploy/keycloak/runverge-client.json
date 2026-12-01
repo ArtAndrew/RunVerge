@@ -1,0 +1,18 @@
+{
+  "clientId": "runverge-workspace",
+  "name": "RunVerge Workspace",
+  "protocol": "openid-connect",
+  "enabled": true,
+  "publicClient": false,
+  "clientAuthenticatorType": "client-secret",
+  "standardFlowEnabled": true,
+  "directAccessGrantsEnabled": false,
+  "implicitFlowEnabled": false,
+  "serviceAccountsEnabled": false,
+  "frontchannelLogout": false,
+  "redirectUris": ["https://workspace.example.test:8443/auth/oidc/callback"],
+  "attributes": {
+    "pkce.code.challenge.method": "S256",
+    "backchannel.logout.session.required": "true"
+  }
+}

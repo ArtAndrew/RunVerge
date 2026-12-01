@@ -2,6 +2,7 @@
 package main
 
 import (
+	"agentplatform.local/platform/internal/documentkey"
 	"agentplatform.local/platform/internal/domain"
 	"agentplatform.local/platform/internal/httpapi"
 	"agentplatform.local/platform/internal/identity"
@@ -40,10 +41,16 @@ func main() {
 }
 func run() error {
 	if len(os.Args) < 2 {
-		return errors.New("usage: platform version|bundle|capabilities|doctor|config|recovery|migrate|bootstrap|bootstrap-dedicated|serve|worker|mcp-stdio|link-identity|issue-token|issue-service-token|recover-login-policy|advance-event-replay|prepare-model|install-model|install-tool|install-github-ci-comment")
+		return errors.New("usage: platform version|bundle|capabilities|doctor|config|recovery|migrate|bootstrap|bootstrap-dedicated|serve|worker|mcp-stdio|link-identity|issue-token|issue-service-token|recover-login-policy|advance-event-replay|prepare-model|install-model|organization-openrouter|organization-mcp-read|install-tool|install-github-ci-comment")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if os.Args[1] == "document-key-put" {
+		if len(os.Args) != 3 {
+			return errors.New("document-key-put expects a binding reference and token on stdin")
+		}
+		return documentkey.Replace(documentkey.Directory, os.Args[2], os.Stdin)
+	}
 	if os.Args[1] == "recovery" {
 		return runRecoveryHost(ctx, os.Args[2:], os.Stdout)
 	}
@@ -142,6 +149,8 @@ func run() error {
 		return runIssueMemberToken(ctx, s, os.Args[2:])
 	case "issue-service-token":
 		return runIssueServiceToken(ctx, s, os.Args[2:])
+	case "github-ci-intake-key":
+		return runGitHubCIIntakeKey(ctx, s, os.Args[2:])
 	case "recover-login-policy":
 		return runRecoverLoginPolicy(ctx, s, os.Args[2:])
 	case "mcp-stdio":
@@ -231,22 +240,48 @@ func run() error {
 		}
 		fmt.Printf("Tool connection installed: %s version %d\n", installed.Tool.ID, installed.Tool.Version)
 		return nil
+	case "organization-openrouter":
+		return runOrganizationOpenRouter(ctx, s, os.Args[2:], os.Stdout)
+	case "organization-mcp-read":
+		binding := len(os.Args) == 3 && os.Args[2] == "binding"
+		if len(os.Args) != 2 && !binding {
+			return errors.New("organization-mcp-read [binding] expects one document source JSON on stdin")
+		}
+		return runOrganizationMCPRead(ctx, s, binding, os.Stdin, os.Stdout)
 	case "install-model":
 		f := flag.NewFlagSet("install-model", flag.ContinueOnError)
 		path := f.String("file", "", "private model connection JSON file")
+		composeOrganization := f.String("compose-local-organization", "", "register the Compose CPU model for this organization")
 		if e = f.Parse(os.Args[2:]); e != nil {
 			return e
 		}
-		if f.NArg() != 0 {
-			return errors.New("unexpected command arguments")
+		if f.NArg() != 0 || (*path == "") == (*composeOrganization == "") {
+			return errors.New("choose --file or --compose-local-organization")
 		}
 		var model domain.ModelConnection
-		if e = readPrivateJSON(*path, &model); e != nil {
+		if *composeOrganization != "" {
+			if !configurationCLIIdentifier.MatchString(*composeOrganization) {
+				return errors.New("provide the organization ID from the owner setup")
+			}
+			if e = requireComposeLocalModel(ctx); e != nil {
+				return e
+			}
+			model = composePilotModel(*composeOrganization)
+		} else if e = readPrivateJSON(*path, &model); e != nil {
 			return errors.New("invalid private model configuration")
 		}
 		installed, e := s.InstallModelConnection(ctx, model)
 		if e != nil {
 			return errors.New("model installation rejected; verify configuration and immutable version")
+		}
+		if *composeOrganization != "" {
+			if err := installComposeOutputPresets(ctx, s, model); err != nil {
+				return err
+			}
+			if !installed.Active {
+				fmt.Println("Local model response presets enrolled. The initial version was retired; existing settings were preserved.")
+				return nil
+			}
 		}
 		fmt.Printf("Model connection installed: %s version %d\n", installed.ID, installed.Version)
 		return nil
@@ -263,7 +298,8 @@ func run() error {
 		mcpEnabled := f.Bool("mcp", false, "enable the private platform-token MCP adapter; this is not an OAuth resource server")
 		mcpMutations := f.String("mcp-mutations", "", "explicit comma-separated MCP mutation tool names; default read-only")
 		mcpOrigins := f.String("mcp-origins", "", "exact comma-separated allowed MCP browser origins")
-		githubCIFile := f.String("github-ci-config", "", "private GitHub Actions webhook configuration JSON")
+		githubCIFile := f.String("github-ci-config", os.Getenv("RUNVERGE_GITHUB_CI_CONFIG"), "private GitHub Actions webhook configuration JSON")
+		githubCISources := f.String("github-ci-sources", os.Getenv("RUNVERGE_GITHUB_CI_SOURCES"), "directory of named private GitHub Actions receiver profiles")
 		if e = f.Parse(os.Args[2:]); e != nil {
 			return e
 		}
@@ -295,15 +331,15 @@ func run() error {
 		if *mcpEnabled && *tlsCert == "" && !*tlsProxy {
 			return errors.New("HTTP MCP requires TLS or an explicitly trusted TLS-terminating proxy")
 		}
-		if *githubCIFile != "" {
+		if *githubCIFile != "" || *githubCISources != "" {
 			if *containerPreview || (*tlsCert == "" && !*tlsProxy) {
 				return errors.New("GitHub CI requires TLS or an explicitly trusted TLS-terminating proxy on loopback")
 			}
-			var config httpapi.GitHubCIConfig
-			if readPrivateJSON(*githubCIFile, &config) != nil || config.Validate() != nil {
-				return errors.New("invalid private GitHub CI configuration")
+			profiles, _, err := loadGitHubCIProfiles(*githubCIFile, *githubCISources)
+			if err != nil {
+				return err
 			}
-			api.GitHubCI = &config
+			api.GitHubCI, api.GitHubCISources = profiles.Default, profiles.Sources
 		}
 		if *oidcFile != "" {
 			if *tlsCert == "" && !*tlsProxy {
@@ -368,6 +404,7 @@ type oidcFileConfig struct {
 	PublicOrigin          string          `json:"public_origin"`
 	RedirectURI           string          `json:"redirect_uri"`
 	TokenAuthMethod       string          `json:"token_auth_method"`
+	BackchannelLogout     bool            `json:"backchannel_logout"`
 	ClientSecret          secretReference `json:"client_secret_ref"`
 	DeploymentSeed        secretReference `json:"deployment_seed_ref"`
 	RootCAFile            string          `json:"root_ca_file"`
@@ -405,6 +442,7 @@ func loadOIDCConfig(path string) (identity.LoginConfig, []byte, error) {
 		return identity.LoginConfig{}, nil, invalid
 	}
 	cfg := identity.LoginConfig{Provider: identity.Config{IssuerURL: file.Issuer, ClientID: file.ClientID, AllowedSigningAlgorithms: file.Algorithms, AdditionalJWKSOrigins: file.JWKSOrigins, RequestTimeout: time.Duration(file.RequestTimeoutMS) * time.Millisecond}, PublicOrigin: file.PublicOrigin, RedirectURI: file.RedirectURI, TokenAuthMethod: file.TokenAuthMethod, AdditionalEndpointOrigins: file.EndpointOrigins, CSRFKey: derive("agent-platform-oidc/csrf/v1"), TransactionTTL: time.Duration(file.TransactionTTLSeconds) * time.Second, SessionTTL: time.Duration(file.SessionTTLSeconds) * time.Second}
+	cfg.BackchannelLogout = file.BackchannelLogout
 	if file.TokenAuthMethod == "client_secret_basic" {
 		cfg.ClientSecret, e = readOIDCSecret(file.ClientSecret, dir)
 		if e != nil {
@@ -460,15 +498,19 @@ func readOIDCSecret(ref secretReference, dir string) (string, error) {
 }
 
 func readPrivateFile(path string, max int64) ([]byte, error) {
+	return readPrivateFileAt(path, max, os.Lstat, os.Open)
+}
+
+func readPrivateFileAt(path string, max int64, lstat func(string) (os.FileInfo, error), open func(string) (*os.File, error)) ([]byte, error) {
 	invalid := errors.New("private regular file required")
-	before, e := os.Lstat(path)
+	before, e := lstat(path)
 	if e != nil || !before.Mode().IsRegular() || before.Mode().Perm()&0077 != 0 {
 		return nil, invalid
 	}
 	if stat, ok := before.Sys().(*syscall.Stat_t); !ok || stat.Uid != uint32(os.Geteuid()) {
 		return nil, invalid
 	}
-	f, e := os.Open(path)
+	f, e := open(path)
 	if e != nil {
 		return nil, invalid
 	}

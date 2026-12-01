@@ -18,9 +18,11 @@ import (
 
 const RecoverySnapshotFormat = "runverge-pg18-copy-ndjson-v1"
 
-// Recovery metadata is target-local authority/fencing, never source business data.
+// Recovery metadata and OIDC session correlation are installation-local.
 func recoveryBusinessTable(name string) bool {
 	switch name {
+	case "oidc_browser_session_bindings", "oidc_session_revocations":
+		return false
 	case "schema_migrations", "runtime_recovery_control", "recovery_import_receipts", "recovery_historical_rows", "recovery_evidence_batches", "recovery_evidence_chunks", "recovery_evidence_changes", "recovery_accounting_batches", "recovery_accounting_mutations", "recovery_accounting_applied", "recovery_usage_observations", "recovery_lineage_imports", "recovery_lineage_chunks", "recovery_work_admissions", "recovery_finance_statements":
 		return false
 	}
@@ -30,7 +32,7 @@ func recoveryBusinessTable(name string) bool {
 // Filled only from a disposable schema built with trusted embedded migrations.
 // An embedded migration change intentionally fails closed until this typed
 // inventory pin has been reviewed and the compatibility test updated.
-const recoverySnapshotInventorySHA256 = recoverySQL031Inventory
+const recoverySnapshotInventorySHA256 = recoverySQL035Inventory
 
 const recoverySnapshotChunkSize = 32 << 10
 const recoverySnapshotMaxRecordBytes = 2 << 20
@@ -344,7 +346,7 @@ func (s *Store) exportRecoverySnapshot(ctx context.Context, out io.Writer, limit
 		}
 	}
 
-	header, schema, err := recoverySnapshotInspect(ctx, tx, s.runtimeSchema, held)
+	header, schema, err := recoverySnapshotInspect(ctx, tx, s.runtimeSchema, held, expected != nil)
 	if err != nil {
 		return report, err
 	}

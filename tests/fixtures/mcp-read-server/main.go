@@ -4,10 +4,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
@@ -36,6 +38,7 @@ func main() {
 func run() error {
 	ready := flag.String("ready", "", "new private readiness file")
 	document := flag.String("document", "", "operator-owned UTF-8 example document")
+	bearer := flag.String("bearer-file", "", "optional test peer bearer token file")
 	flag.Parse()
 	if *ready == "" || *document == "" {
 		return fmt.Errorf("missing arguments")
@@ -76,7 +79,19 @@ func run() error {
 		n := calls.Add(1)
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(content)}, &mcp.TextContent{Text: fmt.Sprintf("Read invocation %d", n)}}}, nil, nil
 	})
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true})
+	var handler http.Handler = mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: true})
+	if *bearer != "" {
+		authorized := handler
+		handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			key, err := os.ReadFile(*bearer)
+			key = bytes.TrimSpace(key)
+			if err != nil || len(key) == 0 || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), append([]byte("Bearer "), key...)) != 1 {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			authorized.ServeHTTP(w, r)
+		})
+	}
 	f, err := os.OpenFile(*ready, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err

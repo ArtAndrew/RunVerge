@@ -2,7 +2,7 @@
 
 **一套自托管团队工作台，用来给智能体分配任务、审核结果并保留记录。**
 
-[**Alpha.8 · 下载与版本说明**](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-alpha.8) · [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
+[**0.14.0-dev.beta1-organization.15 · 下载与版本说明**](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15) · [English](README.md) · [Русский](README.ru.md) · [Español](README.es.md) · [Português (Brasil)](README.pt-BR.md) · [Deutsch](README.de.md) · [Français](README.fr.md) · [简体中文](README.zh-CN.md)
 
 ![任务、草稿、指定审核人、审核和记录决定](docs/images/zh-CN/workflow.svg)
 
@@ -10,17 +10,17 @@
 
 ## 在 Linux 上安装
 
-Intel 或 AMD 服务器请选择 AMD64，Arm 服务器请选择 ARM64。解压安装包，再加载 Docker 镜像。
+选择适合 Linux 服务器的安装包（AMD64 或 ARM64），核对 SHA-256 后解压。安装需要 Docker Compose、Python 3、HTTPS 证书和用于企业登录的 OIDC 客户端。
 
-```sh
-docker image load -i image.tar.gz
-docker compose -f deploy/pilot.compose.yaml up --no-build --wait --wait-timeout 900
-```
+[安装与首次登录](docs/ORGANIZATION-BUNDLE.md#install-and-sign-in) · [服务提供商运维指南](docs/PROVIDER-API.md)
 
-- **[团队试用](docs/COMPOSE-PILOT.md)**. Docker Compose 启动本地 CPU 模型，并创建一个所有者账号和两个成员账号。使用内置示例和测试数据体验审核流程。
-- **[组织登录](docs/ORGANIZATION-COMPOSE.md)**. 通过 HTTPS 接入你的 OpenID Connect 身份提供方。将企业账号与 RunVerge 成员绑定，再为成员设置角色。
+## 和同事一起试用
 
-本地试用首次启动会下载约 1.12 GB 的模型权重。HTTPS 部署使用另行配置的模型。
+比较两家供应商的报价。一位同事把报价条款交给智能体，再将生成的草稿分配给另一位同事。审核人对照原文核实价格和交付日期，然后接受结果或要求修改。
+
+[和同事一起试用](examples/supplier-offers/README.md)
+
+组织所有者可以将本地 CPU 版 Qwen 的输出上限设为 256 或 1024 个 token。新设置对新任务生效，之前的草稿和审核决定都会保留。 [设置本地模型的回复长度](docs/LOCAL-MODELS.md#change-the-response-limit-in-an-installed-team)
 
 ## 适用团队
 
@@ -44,7 +44,7 @@ LangChain、LangGraph、Deep Agents 和 DeepSeek Harness 提供构建和定制�
 
 [HTTP API](contracts/openapi.json) · [Python SDK](packages/python-sdk) · [TypeScript SDK](packages/typescript-sdk) · [MCP 适配器](docs/MCP-ADAPTER.md)
 
-Alpha.8 是面向全新安装和测试数据的预览版。SSO 流程已在隔离的测试身份提供方上验证。此前的 macOS ARM64 安装包见 [alpha.7](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-alpha.7).
+这是供测试数据使用的开发预览版。团队协作流程已在 Linux ARM64 上验证，同时提供 AMD64 安装包。
 
 ## 许可证
 

@@ -143,3 +143,19 @@ func TestOpenRouterFreeProfileUsesZeroCapsAndExplicitDataPolicy(t *testing.T) {
 		}
 	}
 }
+
+func TestOpenRouterCredentialBoundForExistingAndNewModelProfiles(t *testing.T) {
+	for _, test := range []struct {
+		key, endpoint string
+		allowed       bool
+	}{
+		{OpenRouterCredential, OpenRouterEndpoint, true},
+		{OpenRouterCredential, "https://example.test/v1/chat/completions", false},
+		{"PLATFORM_MODEL_KEY_OTHER", "https://example.test/v1/chat/completions", true},
+	} {
+		c := domain.ModelConnection{CredentialEnvironment: test.key, Endpoint: test.endpoint}
+		if ModelCredentialAllowed(c) != test.allowed {
+			t.Errorf("unexpected credential scope for %s and %s", test.key, test.endpoint)
+		}
+	}
+}

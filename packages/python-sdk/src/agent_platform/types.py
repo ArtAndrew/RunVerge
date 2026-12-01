@@ -273,6 +273,7 @@ class _RequiredAgent(TypedDict):
 
 
 class Agent(_RequiredAgent, total=False):
+    output_format: str
     team: TeamDefinition
     model_tools: list[ModelToolDefinition]
 
@@ -747,11 +748,14 @@ class OrganizationMember(_RequiredOrganizationMember, total=False):
     principal_kind: Literal["human", "service"]
     credentials_revoked_at: str
 
-class MembershipCapabilities(TypedDict):
+class _RequiredMembershipCapabilities(TypedDict):
     organization_id: str
     can_create_members: bool
     assignable_roles: list[MembershipRole]
     self_management_allowed: Literal[False]
+
+class MembershipCapabilities(_RequiredMembershipCapabilities, total=False):
+    sso_enrollment_issuer: str
 
 class MembershipAuditState(TypedDict):
     display_name: str

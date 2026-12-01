@@ -104,6 +104,46 @@ of command arguments, source files and support reports. The API terminal loads o
 its runtime settings. Select the installed model when creating an agent, publish
 the agent, then create a task. The draft still requires review.
 
+## Installed organization on Linux
+
+From the same unpacked organization bundle you used to install or upgrade the
+running service, run the following command on the Docker host. Replace the model
+ID with the exact ID you selected. Use the private directory that contains
+the organization's saved `compose.env`.
+
+```sh
+python3 scripts/organization_openrouter.py --directory "$HOME/runverge-organization" \
+  --model 'publisher/model:free'
+```
+
+On first use the command prompts for your OpenRouter key without echoing it.
+For unattended setup pass `--key-file /absolute/path/to/private-raw-key`
+(owner-only permissions). Later invocations reuse the saved key. All OpenRouter
+profiles on this organization worker use that same provider account. Keep that
+in mind when rotating the key. RunVerge preserves other entries in its private
+worker settings.
+
+For a paid model also supply `--price-version`, `--input-usd-per-million`,
+`--output-usd-per-million` and `--max-call-usd` using your chosen price caps.
+You can set `--fixed-usd-per-request`, `--max-input-tokens` and
+`--max-output-tokens` to match your policy. Free model IDs ending in `:free`
+default to zero price caps and a one-microdollar per-call reservation.
+Provider data collection defaults to `deny`. Use `--data-collection allow`
+only for material you are authorized to share under that policy.
+
+The setup validates the profile in the installed admin container, applies
+the worker credentials and registers the model in the organization's database.
+When the key is first added, existing workers are recreated at their current replica count. Use a quiet period. Setup refuses a stopped worker pool and requires admin and workers to use the same installation database.
+The setup command submits no tasks. In Workspace, create an agent and select
+the model by its exact ID. Running a task with that agent sends its model input
+to OpenRouter. Availability, credentials and provider charges are verified only
+when making a real request and checking the provider's records.
+
+Repeat the same command after an interruption. To change the rates or token
+limits for the same model, pass the next `--version` and a new `--price-version`.
+To add another model, use its own exact model ID. By default each model gets a
+separate connection ID. Use `--id` to select an existing connection explicitly.
+
 ## Linux Compose preview
 
 Follow [the Linux installation guide](LINUX-SERVER.md) first. Save the key to a new

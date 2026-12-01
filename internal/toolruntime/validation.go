@@ -2,6 +2,7 @@
 package toolruntime
 
 import (
+	"agentplatform.local/platform/internal/documentkey"
 	"agentplatform.local/platform/internal/domain"
 	"agentplatform.local/platform/internal/jsonwire"
 	"bytes"
@@ -39,7 +40,7 @@ func ValidateConnection(c domain.ToolConnection) error {
 	if t.Effect == "destructive" && !t.RequireDistinctApprover {
 		return failed("distinct_approver_required")
 	}
-	if c.ResultContract != domain.ToolResultContractActionV1 && c.ResultContract != domain.ToolResultContractMCPReadTextV1 && c.ResultContract != domain.ToolResultContractGitHubCICommentV1 || (c.Transport != "http_json" && c.Transport != "mcp_https") || (c.CredentialEnvironment != "" && !credentialReference.MatchString(c.CredentialEnvironment)) {
+	if c.ResultContract != domain.ToolResultContractActionV1 && c.ResultContract != domain.ToolResultContractMCPReadTextV1 && c.ResultContract != domain.ToolResultContractGitHubCICommentV1 || (c.Transport != "http_json" && c.Transport != "mcp_https") || (c.CredentialEnvironment != "" && !credentialReference.MatchString(c.CredentialEnvironment) && !documentkey.Matches(c)) {
 		return failed("invalid_profile")
 	}
 	if c.ResultContract == domain.ToolResultContractMCPReadTextV1 && (c.Transport != "mcp_https" || t.Effect != "read" || t.MaxOutputBytes < 4) {

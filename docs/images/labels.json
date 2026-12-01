@@ -4,7 +4,7 @@
       "Team task and review",
       "The draft, feedback and decision stay in the task history.",
       "RunVerge",
-      "ALPHA.8 / PREVIEW",
+      "Org .15 / PREVIEW",
       "An agent drafts. A teammate decides.",
       "The draft, feedback and decision stay in the task history.",
       "01 / CREATE",
@@ -32,7 +32,7 @@
       "awaiting confirmation.",
       "Use Docker Compose on",
       "Linux AMD64 or ARM64.",
-      "Alpha.8 · Linux AMD64 and ARM64 · Docker Compose"
+      "Org .15 · Linux AMD64 and ARM64 · Docker Compose"
     ],
     "starting-points": [
       "Agent frameworks and the team workflow",
@@ -50,7 +50,7 @@
       "Planning, subagents and file context",
       "Plugins and a browser interface",
       "THE TEAM WORKFLOW",
-      "RunVerge alpha.8",
+      "RunVerge Org .15",
       "Workspace · HTTP API · SDKs · MCP",
       "Named review",
       "SSO sign-in",
@@ -88,7 +88,7 @@
       "Задача и проверка в команде",
       "Черновик, замечания и решение остаются в истории задачи.",
       "RunVerge",
-      "ALPHA.8 / ПРЕВЬЮ",
+      "Org .15 / ПРЕВЬЮ",
       "Агент готовит. Коллега решает.",
       "Черновик, замечания и решение остаются в истории задачи.",
       "01 / ЗАДАЧА",
@@ -116,7 +116,7 @@
       "суммы на сверке.",
       "Docker Compose для",
       "Linux AMD64 и ARM64.",
-      "Alpha.8 · Linux AMD64 и ARM64 · Docker Compose"
+      "Org .15 · Linux AMD64 и ARM64 · Docker Compose"
     ],
     "starting-points": [
       "Фреймворки и командная работа",
@@ -134,7 +134,7 @@
       "Планирование, субагенты и файлы",
       "Плагины и браузерный интерфейс",
       "РАБОТА КОМАНДЫ",
-      "RunVerge alpha.8",
+      "RunVerge Org .15",
       "Workspace · HTTP API · SDK · MCP",
       "Проверка коллегой",
       "Вход через SSO",
@@ -172,7 +172,7 @@
       "Tarea y revisión en equipo",
       "El borrador, los comentarios y la decisión quedan en el historial.",
       "RunVerge",
-      "ALPHA.8 / PREVIA",
+      "Org .15 / PREVIA",
       "El agente redacta. Un colega decide.",
       "El borrador, los comentarios y la decisión quedan en el historial.",
       "01 / CREAR",
@@ -200,7 +200,7 @@
       "los importes pendientes.",
       "Usa Docker Compose en",
       "Linux AMD64 o ARM64.",
-      "Alpha.8 · Linux AMD64 y ARM64 · Docker Compose"
+      "Org .15 · Linux AMD64 y ARM64 · Docker Compose"
     ],
     "starting-points": [
       "Frameworks y flujo de equipo",
@@ -218,7 +218,7 @@
       "Planificación, subagentes y archivos",
       "Plugins e interfaz en el navegador",
       "FLUJO DE EQUIPO",
-      "RunVerge alpha.8",
+      "RunVerge Org .15",
       "Workspace · API HTTP · SDK · MCP",
       "Revisión asignada",
       "Inicio con SSO",
@@ -256,7 +256,7 @@
       "Tarefa e revisão em equipe",
       "Rascunho, comentários e decisão ficam no histórico da tarefa.",
       "RunVerge",
-      "ALPHA.8 / PRÉVIA",
+      "Org .15 / PRÉVIA",
       "O agente redige. Um colega decide.",
       "Rascunho, comentários e decisão ficam no histórico da tarefa.",
       "01 / CRIAR",
@@ -284,7 +284,7 @@
       "em conciliação.",
       "Use Docker Compose no",
       "Linux AMD64 ou ARM64.",
-      "Alpha.8 · Linux AMD64 e ARM64 · Docker Compose"
+      "Org .15 · Linux AMD64 e ARM64 · Docker Compose"
     ],
     "starting-points": [
       "Frameworks e fluxo de equipe",
@@ -302,7 +302,7 @@
       "Planejamento, subagentes e arquivos",
       "Plugins e interface no navegador",
       "FLUXO DE EQUIPE",
-      "RunVerge alpha.8",
+      "RunVerge Org .15",
       "Workspace · API HTTP · SDKs · MCP",
       "Revisão designada",
       "Login com SSO",
@@ -340,7 +340,7 @@
       "Aufgabe und Prüfung im Team",
       "Entwurf, Rückmeldung und Entscheidung bleiben im Verlauf.",
       "RunVerge",
-      "ALPHA.8 / VORSCHAU",
+      "Org .15 / VORSCHAU",
       "Der Agent schreibt. Ein Kollege entscheidet.",
       "Entwurf, Rückmeldung und Entscheidung bleiben im Verlauf.",
       "01 / ERSTELLEN",
@@ -368,7 +368,7 @@
       "Beträge bleiben sichtbar.",
       "Docker Compose für",
       "Linux AMD64 oder ARM64.",
-      "Alpha.8 · Linux AMD64 und ARM64 · Docker Compose"
+      "Org .15 · Linux AMD64 und ARM64 · Docker Compose"
     ],
     "starting-points": [
       "Frameworks und Teamablauf",
@@ -386,7 +386,7 @@
       "Planung, Unteragenten und Dateien",
       "Plugins und Browseroberfläche",
       "ARBEIT IM TEAM",
-      "RunVerge alpha.8",
+      "RunVerge Org .15",
       "Workspace · HTTP-API · SDKs · MCP",
       "Prüfzuweisung",
       "SSO-Anmeldung",
@@ -424,7 +424,7 @@
       "Tâche et relecture en équipe",
       "Le brouillon, les remarques et la décision restent dans l’historique.",
       "RunVerge",
-      "ALPHA.8 / APERÇU",
+      "Org .15 / APERÇU",
       "L’agent rédige. Un collègue décide.",
       "Le brouillon, les remarques et la décision restent dans l’historique.",
       "01 / CRÉER",
@@ -452,7 +452,7 @@
       "et les montants à vérifier.",
       "Docker Compose sur",
       "Linux AMD64 ou ARM64.",
-      "Alpha.8 · Linux AMD64 et ARM64 · Docker Compose"
+      "Org .15 · Linux AMD64 et ARM64 · Docker Compose"
     ],
     "starting-points": [
       "Frameworks et travail en équipe",
@@ -470,7 +470,7 @@
       "Planification, sous-agents et fichiers",
       "Plugins et interface dans le navigateur",
       "TRAVAIL EN ÉQUIPE",
-      "RunVerge alpha.8",
+      "RunVerge Org .15",
       "Workspace · API HTTP · SDK · MCP",
       "Relecture attribuée",
       "Connexion SSO",
@@ -508,7 +508,7 @@
       "团队任务与审核",
       "草稿、意见和决定都会留在任务历史中。",
       "RunVerge",
-      "ALPHA.8 / 预览版",
+      "Org .15 / 预览版",
       "智能体写草稿，同事作决定",
       "草稿、意见和决定都会留在任务历史中。",
       "01 / 创建",
@@ -536,7 +536,7 @@
       "待核对金额。",
       "用 Docker Compose 部署到",
       "Linux AMD64 或 ARM64。",
-      "Alpha.8 · Linux AMD64 与 ARM64 · Docker Compose"
+      "Org .15 · Linux AMD64 与 ARM64 · Docker Compose"
     ],
     "starting-points": [
       "智能体框架与团队流程",
@@ -554,7 +554,7 @@
       "规划、子智能体和文件上下文",
       "插件和浏览器界面",
       "团队流程",
-      "RunVerge alpha.8",
+      "RunVerge Org .15",
       "工作台 · HTTP API · SDK · MCP",
       "指定审核人",
       "SSO 登录",

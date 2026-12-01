@@ -1,8 +1,6 @@
 # Draft, review, then decide
 
-This guide describes the alpha.6 team starter. It does not establish support for a shared production service. Use synthetic materials on a disposable installation. [Current release limits](https://github.com/ArtAndrew/RunVerge/blob/main/docs/SUPPORT.md).
-
-A review team has two stages. The first agent prepares a draft. The second compares the saved draft with the original task and its supplied materials. RunVerge keeps both outputs for a person to review. Another model response is not proof that the draft is correct.
+One agent writes a draft, a second reads the original task and the saved draft, and a colleague decides which version to accept. To try it from the organization bundle, sign in with an account that can create and publish agents. The [organization setup guide](ORGANIZATION-BUNDLE.md) covers installation and member enrollment.
 
 ## Create the team
 
@@ -15,6 +13,8 @@ A review team has two stages. The first agent prepares a draft. The second compa
 Changing the interface language does not translate or replace filled instructions. The starter uses the language selected when you fill it. It is offered only on an untouched team form, so applying it cannot overwrite your existing configuration.
 
 ## Try a concrete task
+
+For a buyer and a colleague, try [comparing supplier offers](../examples/supplier-offers/README.md). Each of the three cases has labelled offers and an answer key for the human reviewer.
 
 Use this synthetic input as the team task:
 
@@ -44,12 +44,16 @@ Check names, numbers, dates and contact details against the source, even if the 
 
 For a small correction, you can use the existing material editor without another model attempt:
 
-1. While the result is still waiting for a decision, choose **Prepare final text**. For a team result this opens an empty text draft, with the original team material available for reference.
+1. While the result is still waiting for a decision, choose **Prepare final text**. For a completed draft-and-review team this opens a text editor. Select **Insert the first agent’s draft** to start with its exact saved wording. Open **Second agent’s comments** to consult its critique while editing. The insert action is available while the new editor is empty.
 2. Write or paste your corrected announcement into **Your text**. Remove unsupported contact details, promises and claims. Keep unanswered questions explicit.
 3. Choose **Save draft**, then **Prepare publication**. Review the saved text and confirm that you want to propose it as the task result. This is publication inside the task, not on the public internet.
 4. Review and accept that specific proposed text separately. The original team outputs remain attached as the basis; editing does not replace them or clear their costs.
 
-Do this before accepting the task. A later draft edit cannot change an already accepted result. This optional editor path was not part of the two-attempt model/browser pilot; that pilot checked acceptance of the original team aggregate.
+If a colleague has returned the root task, choose **Edit manually** on the
+returned draft. Save the correction, choose **Prepare for review**, then
+**Send back for review**. The named colleague receives the saved version in
+**Assigned to me**. Both decisions remain visible in the task history. A
+later draft edit leaves an already accepted result intact.
 
 ## Budget and stopping
 
@@ -57,8 +61,8 @@ The task's shared budget covers its subtasks. Each agent's configured limits and
 
 Use the root task's stop action to stop the team. A request already sent to a provider cannot be assumed cancelled or free. Unresolved costs must remain visible until reconciled. [Accounting contract](https://github.com/ArtAndrew/RunVerge/blob/main/contracts/COSTS.md).
 
-## Agent teams and human teams are separate
+## Give the final decision to a colleague
 
-This starter composes agents. It does not invite colleagues or grant access. Human participants need their own identity and permissions configured through the supported administration path; never share an owner's token. The installed browser pilot covers separate local owner/member identities and result review; independent human usability and secure remote deployment remain unproven. [Membership contract](https://github.com/ArtAndrew/RunVerge/blob/main/contracts/MEMBERSHIPS.md).
+After both stages complete, open **Result**. The writer and reviewer each have their own entry with the exact text. In the task’s costs view, check recorded spend, outstanding reservations and the shared limit. When you send the result to a named colleague, they can check the original task and each agent’s work before accepting it or returning it with a specific correction. A reviewer’s decision applies to the submitted version. The author can send an edited version back to the same colleague.
 
-For separate human logins, see the local [two-person walkthrough](TWO-PERSON-PILOT.md).
+If a model reported that it reached its output limit, Workspace shows a warning beside that member’s text and when correcting the draft. Check the original requirements for any missing content before accepting.

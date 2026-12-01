@@ -13,6 +13,7 @@ import (
 // capitalization and omitted legacy fields are part of the stored protocol.
 // It excludes leases and current admission/presentation state.
 type IntentSnapshot struct {
+	OutputFormat                                                              string `json:"OutputFormat,omitempty"`
 	Version, OrganizationID, TaskID, RunID, OperationID, AgentID, TaskOwnerID string
 	AgentVersion                                                              int
 	Goal, Instructions, Endpoint, TokenLimitField                             string

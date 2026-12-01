@@ -6,11 +6,15 @@ x-organization-image: &organization-image
   image: ${RUNVERGE_IMAGE:-runverge:organization-preview}
   build:
     args:
-      RUNVERGE_VERSION: 0.14.0-alpha.8
+      RUNVERGE_VERSION: 0.14.0-dev.organization.1
 
 services:
   migrate: *organization-image
-  worker: *organization-image
+  worker:
+    <<: *organization-image
+    volumes:
+      - document_keys:/state:ro
+    scale: ${RUNVERGE_WORKER_REPLICAS:-1}
   admin: *organization-image
   api:
     <<: *organization-image
@@ -36,3 +40,6 @@ services:
           create_host_path: false
     healthcheck:
       test: [CMD, /usr/local/bin/runverge-healthcheck, --organization]
+
+volumes:
+  document_keys:

@@ -54,6 +54,7 @@ type Claims struct {
 	Audience      []string
 	IssuedAt      time.Time
 	ExpiresAt     time.Time
+	sessionID     string
 }
 
 // Verifier is safe for concurrent use. It never retains the supplied ID token.
@@ -151,45 +152,12 @@ func NewVerifier(ctx context.Context, cfg Config) (*Verifier, error) {
 // not be taken from this token, a request header, or an unbound callback field.
 // The future login-flow owner must atomically consume that transaction once.
 func (v *Verifier) Verify(ctx context.Context, rawIDToken, expectedNonce string) (*Claims, error) {
-	if ctx == nil || len(rawIDToken) == 0 || len(rawIDToken) > 64*1024 || !validText(expectedNonce, 512, true) {
+	if !validText(expectedNonce, 512, true) {
 		return nil, ErrInvalidToken
 	}
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
-	}
-	// This untrusted header only selects a configured algorithm-specific cache.
-	// Signature and claim verification below remain the libraries' responsibility.
-	allowed := make([]jose.SignatureAlgorithm, len(v.algorithms))
-	for i, alg := range v.algorithms {
-		allowed[i] = jose.SignatureAlgorithm(alg)
-	}
-	signed, err := jose.ParseSignedCompact(rawIDToken, allowed)
-	if err != nil || len(signed.Signatures) != 1 {
-		return nil, ErrInvalidToken
-	}
-	validator, err := v.currentValidator(signed.Signatures[0].Header.Algorithm)
+	token, err := v.verifySigned(ctx, rawIDToken)
 	if err != nil {
 		return nil, err
-	}
-	checkCtx, cancel := context.WithTimeout(ctx, v.timeout)
-	defer cancel()
-	token, err := validator.Verify(checkCtx, rawIDToken)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		var networkError net.Error
-		if checkCtx.Err() != nil || errors.As(err, &networkError) {
-			return nil, ErrProviderUnavailable
-		}
-		// Upstream errors may include claims or endpoint response bodies.
-		return nil, ErrInvalidToken
-	}
-	if checkCtx.Err() != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, ErrProviderUnavailable
 	}
 	var present map[string]json.RawMessage
 	if token.Claims(&present) != nil || !canonicalClaimNames(present) {
@@ -244,11 +212,54 @@ func (v *Verifier) Verify(ctx context.Context, rawIDToken, expectedNonce string)
 			return nil, ErrInvalidToken
 		}
 	}
+	var sid string
+	if raw, ok := present["sid"]; ok && (json.Unmarshal(raw, &sid) != nil || !validText(sid, 255, true)) {
+		sid = ""
+	}
 	return &Claims{
 		Issuer: token.Issuer, Subject: token.Subject, Email: profile.Email,
 		EmailVerified: profile.EmailVerified, Groups: append([]string(nil), profile.Groups...),
-		Audience: append([]string(nil), token.Audience...), IssuedAt: token.IssuedAt, ExpiresAt: token.Expiry,
+		Audience: append([]string(nil), token.Audience...), IssuedAt: token.IssuedAt, ExpiresAt: token.Expiry, sessionID: sid,
 	}, nil
+}
+
+// Both token kinds use the same issuer, algorithm and key cache. Each caller
+// must still enforce the distinct ID-token or logout-token claims.
+func (v *Verifier) verifySigned(ctx context.Context, raw string) (*oidc.IDToken, error) {
+	if ctx == nil || len(raw) == 0 || len(raw) > 64*1024 {
+		return nil, ErrInvalidToken
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	// The untrusted header selects a configured algorithm-specific cache.
+	allowed := make([]jose.SignatureAlgorithm, len(v.algorithms))
+	for i, alg := range v.algorithms {
+		allowed[i] = jose.SignatureAlgorithm(alg)
+	}
+	signed, err := jose.ParseSignedCompact(raw, allowed)
+	if err != nil || len(signed.Signatures) != 1 {
+		return nil, ErrInvalidToken
+	}
+	validator, err := v.currentValidator(signed.Signatures[0].Header.Algorithm)
+	if err != nil {
+		return nil, err
+	}
+	checkCtx, cancel := context.WithTimeout(ctx, v.timeout)
+	defer cancel()
+	token, err := validator.Verify(checkCtx, raw)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	var networkError net.Error
+	if checkCtx.Err() != nil || errors.As(err, &networkError) {
+		return nil, ErrProviderUnavailable
+	}
+	if err != nil || token.Issuer != v.issuer {
+		// Upstream errors may include claims or endpoint response bodies.
+		return nil, ErrInvalidToken
+	}
+	return token, nil
 }
 
 // Go's struct decoder matches JSON field names case-insensitively. JWT claim
@@ -257,17 +268,23 @@ func (v *Verifier) Verify(ctx context.Context, rawIDToken, expectedNonce string)
 // Unrelated extension claims remain allowed; no authentication decision is
 // based on them. Required canonical claims must actually exist in the payload.
 func canonicalClaimNames(claims map[string]json.RawMessage) bool {
-	canonical := [...]string{"iss", "sub", "aud", "exp", "iat", "nbf", "nonce", "azp", "email", "email_verified", "groups"}
+	if !noClaimAliases(claims, "iss", "sub", "aud", "exp", "iat", "nbf", "nonce", "azp", "email", "email_verified", "groups") {
+		return false
+	}
+	for _, name := range []string{"iss", "sub", "aud", "exp", "iat", "nonce"} {
+		if _, present := claims[name]; !present {
+			return false
+		}
+	}
+	return true
+}
+
+func noClaimAliases(claims map[string]json.RawMessage, canonical ...string) bool {
 	for name := range claims {
 		for _, expected := range canonical {
 			if name != expected && strings.EqualFold(name, expected) {
 				return false
 			}
-		}
-	}
-	for _, name := range []string{"iss", "sub", "aud", "exp", "iat", "nonce"} {
-		if _, present := claims[name]; !present {
-			return false
 		}
 	}
 	return true

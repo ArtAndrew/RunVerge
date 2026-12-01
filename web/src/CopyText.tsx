@@ -2,7 +2,7 @@
 import {useEffect, useRef, useState} from 'react'
 import {t} from './i18n'
 
-export default function CopyText({text}: {text: string}) {
+export default function CopyText({text, label, copied, failed}: {text: string; label?: string; copied?: string; failed?: string}) {
   const [status, setStatus] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle')
   const epoch = useRef(0)
   useEffect(() => {
@@ -24,7 +24,7 @@ export default function CopyText({text}: {text: string}) {
   }
 
   return <div className="copy-text-control">
-    <button type="button" className="button button-small button-secondary" disabled={status === 'copying'} onClick={() => void copy()}>{status === 'copying' ? t('Копируем…') : t('Скопировать точный текст')}</button>
-    <span role="status" aria-live="polite">{status === 'copied' ? t('Точный текст скопирован.') : status === 'failed' ? t('Не удалось скопировать. Выделите текст вручную или скачайте материал.') : ''}</span>
+    <button type="button" className="button button-small button-secondary" disabled={status === 'copying'} onClick={() => void copy()}>{status === 'copying' ? t('Копируем…') : (label ?? t('Скопировать точный текст'))}</button>
+    <span role="status" aria-live="polite">{status === 'copied' ? (copied ?? t('Точный текст скопирован.')) : status === 'failed' ? (failed ?? t('Не удалось скопировать. Выделите текст вручную или скачайте материал.')) : ''}</span>
   </div>
 }

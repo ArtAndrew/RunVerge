@@ -40,6 +40,8 @@ PUBLIC_ROUTES = {
     ("/tasks/{id}/tool-executions/{execution_id}/reconcile", "post"),
     ("/me", "get"),
     ("/models", "get"), ("/agents", "post"), ("/agents", "get"), ("/agents/{id}/publish", "post"),
+    ("/agents/{id}/versions/{version}", "get"),
+    ("/tasks/{id}/review-assignment", "get"), ("/tasks/{id}/review-assignment", "post"),
     ("/tasks", "post"), ("/tasks", "get"), ("/tasks/{id}", "get"),
     ("/tasks/{id}/cancel", "post"), ("/tasks/{id}/events", "get"),
     ("/tasks/{id}/artifacts", "get"), ("/tasks/{id}/runs", "get"),

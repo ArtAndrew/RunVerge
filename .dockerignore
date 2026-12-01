@@ -35,6 +35,8 @@ docs/**
 **/dist
 **/__pycache__
 **/*.pyc
+**/._*
+**/.DS_Store
 **/.local
 **/.deps
 **/.scratch

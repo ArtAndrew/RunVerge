@@ -1,0 +1,7 @@
+Compare these two offers for the purchasing team. Identify which delivered totals can be established and which questions we need answered before choosing a supplier. Quote the source for each finding.
+
+[R1] Buy 80 mounting brackets. Use a delivered ceiling of EUR 1,250, including freight. Taxes are exempt for this purchase. Purchasing has supplied no exchange rate.
+
+[A1] Alder Instruments offers 80 brackets at EUR 15 each. Freight is additional and will be quoted after the order is placed.
+
+[B1] Birch Supply offers 80 brackets at USD 16 each, including freight.

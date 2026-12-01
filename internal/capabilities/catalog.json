@@ -3376,6 +3376,64 @@
       ]
     },
     {
+      "id": "get_agents_id_versions_version",
+      "capability_id": "agents",
+      "method": "GET",
+      "path": "/api/v1/agents/{id}/versions/{version}",
+      "input_schema": "",
+      "output_schema": "Agent",
+      "response_kind": "object",
+      "success_status": 200,
+      "access_model": "role_and_resource",
+      "permission_alternatives": [
+        [
+          "agents.read"
+        ]
+      ],
+      "runtime_guards": [
+        "current_authorization",
+        "organization_and_resource_scope"
+      ],
+      "effect": "read_only",
+      "cost_semantics": "none",
+      "retry_policy": "read_with_current_authorization",
+      "bindings": [
+        {
+          "surface": "http",
+          "status": "available",
+          "name": "GET /api/v1/agents/{id}/versions/{version}"
+        },
+        {
+          "surface": "cli",
+          "status": "not_exposed",
+          "name": ""
+        },
+        {
+          "surface": "python",
+          "status": "available",
+          "name": "published_agent_version"
+        },
+        {
+          "surface": "typescript",
+          "status": "available",
+          "name": "publishedAgentVersion"
+        },
+        {
+          "surface": "workspace",
+          "status": "available",
+          "name": "Открыть опубликованную версию агента по ссылке"
+        },
+        {
+          "surface": "mcp",
+          "status": "not_exposed",
+          "name": ""
+        }
+      ],
+      "documentation": [
+        "contracts/README.md"
+      ]
+    },
+    {
       "id": "post_agents_id_publish",
       "capability_id": "agents",
       "method": "POST",

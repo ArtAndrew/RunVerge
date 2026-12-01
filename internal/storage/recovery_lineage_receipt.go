@@ -48,10 +48,26 @@ func validateRecoveryLineageReceiptLayout(receipt RecoveryImportReceipt, invento
 		generationVersion = 30
 	case recoverySQL031Catalog:
 		generationVersion = 31
+	case recoverySQL032Catalog:
+		generationVersion = 32
+	case recoverySQL033Catalog:
+		generationVersion = 33
+	case recoverySQL035Catalog:
+		generationVersion = 35
+	case recoverySQL034Catalog:
+		generationVersion = 34
 	}
 	var expectedInventory string
 	var sourceVersion int
 	switch receipt.SchemaSHA256 {
+	case recoverySQL035Schema:
+		expectedInventory, sourceVersion = recoverySQL035Inventory, 35
+	case recoverySQL034Schema:
+		expectedInventory, sourceVersion = recoverySQL033Inventory, 34
+	case recoverySQL033Schema:
+		expectedInventory, sourceVersion = recoverySQL033Inventory, 33
+	case recoverySQL032Schema:
+		expectedInventory, sourceVersion = recoverySQL031Inventory, 32
 	case recoverySQL031Schema:
 		expectedInventory, sourceVersion = recoverySQL031Inventory, 31
 	case recoverySQL030Schema:
@@ -78,6 +94,14 @@ func validateRecoveryLineageReceiptLayout(receipt RecoveryImportReceipt, invento
 	}
 	targetVersion := 0
 	switch receipt.CatalogSHA256 {
+	case recoverySQL035Catalog:
+		targetVersion = 35
+	case recoverySQL034Catalog:
+		targetVersion = 34
+	case recoverySQL033Catalog:
+		targetVersion = 33
+	case recoverySQL032Catalog:
+		targetVersion = 32
 	case recoverySQL031Catalog:
 		targetVersion = 31
 	case recoverySQL030Catalog:

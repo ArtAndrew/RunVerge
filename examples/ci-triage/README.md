@@ -1,5 +1,7 @@
 # CI triage pilot
 
+[0.14.0-dev.beta1-organization.15](https://github.com/ArtAndrew/RunVerge/releases/tag/0.14.0-dev.beta1-organization.15). For a first run on Linux, use the synthetic logs below after signing in to Workspace.
+
 These three prompts contain complete synthetic logs. The example links use a
 reserved test domain. Copy one complete text file into a new task or session.
 The agent can cite evidence from the prompt without opening the link.

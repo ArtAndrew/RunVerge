@@ -178,6 +178,13 @@ func runRecoveryProcessHost(ctx context.Context, args []string, out io.Writer) e
 			if saved.RetireTo != nil && saved.RetireTo.SystemID == binding.SystemID {
 				return errors.New("retirement requires a separate recovery primary")
 			}
+			if saved.Capture != nil {
+				sourceStore, e := openSourceCaptureDatabase(ctx, c, saved)
+				if e != nil {
+					return e
+				}
+				sourceStore.Close()
+			}
 		}
 		if err = recoveryarchive.WriteHostJSONOutside(bundle, path, saved); err != nil {
 			return err
