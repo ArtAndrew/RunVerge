@@ -36,6 +36,10 @@ The reviewer returned the draft. The buyer submitted a corrected version and the
 | Submit the first task until the scripted reviewer accepted the correction, including model time | 36.4 s |
 | Start a second purchase on the same published agent until the new draft was saved | 11.0 s |
 
-The second task retained the first task's accepted document. On the second pair of offers the model gave 108 for a delivered price that should have been 88. Reusing the agent saved the setup step. The buyer still needed to check the arithmetic.
+Starting the second task left the first purchase and its accepted document intact. On the second pair of offers the model gave 108 for a delivered price that should have been 88. Reusing the agent saved the setup step. The buyer still needed to check the arithmetic.
+
+## Download and cold start on Linux AMD64
+
+A fresh GitHub-hosted Ubuntu 24.04 x86-64 runner downloaded the public .18 archive and its checksum, unpacked it, and ran the same launcher without supplying cached weights. It reached Workspace readiness and signed in as three distinct accounts (owner, buyer and reviewer) in **41 seconds** from the start of the download. Of that, 40 seconds were spent starting the pilot and checking the three credentials. The model weights were downloaded during startup. This check covers the public package and sign-in on AMD64. The document comparisons above ran on ARM64. [GitHub Actions run](https://github.com/ArtAndrew/RunVerge/actions/runs/46737139599)
 
 [Run the same two-person trial](SUPPLIER-PILOT.md). The [sample inputs and answer key](../examples/supplier-offers/README.md) also include a case where delivery costs and a conversion rate are missing.
